@@ -73,7 +73,7 @@ jobs:
           flutter --version
           flutter config --no-analytics
           flutter pub get
-      # No APK is uploaded or release-signed.
+      # Debug-only QA builds. No production signing material is used.
       - name: Prepare Android SDK packages
         id: android_sdk
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -119,3 +119,19 @@ jobs:
         if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
         working-directory: apps/mobile/android
         run: ./gradlew :app:testPlayDebugUnitTest :app:testEnterpriseDebugUnitTest --no-daemon
+      - name: Verify checksums for approved short-lived pilot APKs
+        if: ${{ success() }}
+        run: |
+          cd build/app/outputs/flutter-apk
+          sha256sum app-play-debug.apk app-enterprise-debug.apk > SHA256SUMS.txt
+      - name: Retain approved debug APK pilot artifact (one day)
+        if: ${{ success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: aureum-android-pilot-debug-${{ github.sha }}
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-play-debug.apk
+            apps/mobile/build/app/outputs/flutter-apk/app-enterprise-debug.apk
+            apps/mobile/build/app/outputs/flutter-apk/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
