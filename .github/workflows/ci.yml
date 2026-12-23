@@ -2,19 +2,25 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'qa/release-readiness']
   pull_request:
     branches: [main, master]
+
+permissions:
+  contents: read
 
 jobs:
   api-lint-build:
     name: API — Lint & Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: services/api
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -29,7 +35,8 @@ jobs:
 
   api-test:
     name: API — Integration Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     needs: api-lint-build
     services:
       postgres:
@@ -68,7 +75,6 @@ jobs:
       ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       PHONE_ENCRYPTION_KEY_B64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       PHONE_MATCH_KEY_B64: YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=
-      RECORDING_STORAGE_PATH: ${{ runner.temp }}/aureum-test-recordings
       STORAGE_BACKEND: local
       TRANSCRIPTION_ENABLED: 'false'
       TRANSCRIPTION_WORKER_ENABLED: 'false'
@@ -81,6 +87,8 @@ jobs:
       NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -93,19 +101,31 @@ jobs:
         run: npm run migrate
       - name: Re-run migrator (ledger and grants must be idempotent)
         run: npm run migrate
-      - name: Verify synthetic audio validation tooling
-        run: ffmpeg -version && ffprobe -version
+      - name: Ensure synthetic audio validation tooling is available
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
       - name: Run integration tests
-        run: npm test -- --runInBand --detectOpenHandles
+        # runner.temp is a step context, not valid in job-level env.
+        env:
+          RECORDING_STORAGE_PATH: ${{ runner.temp }}/aureum-test-recordings
+        run: npm test -- --runInBand --detectOpenHandles --testTimeout=30000
 
   admin-build:
     name: Admin Dashboard — Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/admin
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -117,22 +137,165 @@ jobs:
       - run: npm run build
 
   docker-build:
-    name: Docker — Build Images
-    runs-on: ubuntu-latest
+    name: Docker - Build & Isolated Startup Smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     needs: [api-test, admin-build]
     env:
-      POSTGRES_PASSWORD: ci-owner-password
-      POSTGRES_RUNTIME_PASSWORD: ci-runtime-password
-      REDIS_PASSWORD: ci-redis-password
-      JWT_SECRET: ci-test-secret-not-for-production
+      # All values below are public synthetic fixtures, never VPS credentials.
+      COMPOSE_PROJECT_NAME: aureum-call-ci
+      POSTGRES_DB: aureum_test
+      POSTGRES_USER: aureum_owner
+      POSTGRES_RUNTIME_USER: aureum_call_runtime
+      POSTGRES_PASSWORD: ci-owner-fixture-not-for-production
+      POSTGRES_RUNTIME_PASSWORD: ci-runtime-fixture-not-for-production
+      REDIS_PASSWORD: ci-redis-fixture-not-for-production
+      JWT_SECRET: ci-test-signing-key-not-for-production
       ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       PHONE_ENCRYPTION_KEY_B64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       PHONE_MATCH_KEY_B64: YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=
+      API_BASE_URL: http://127.0.0.1:3100
+      APP_URL: http://127.0.0.1:5273
+      CORS_ORIGINS: http://127.0.0.1:5273
+      COOKIE_DOMAIN: ''
+      STORAGE_BACKEND: local
+      TRANSCRIPTION_ENABLED: 'false'
+      TRANSCRIPTION_WORKER_ENABLED: 'false'
+      RECORDING_RETENTION_ENABLED: 'false'
+      SWAGGER_ENABLED: 'true'
+      SWAGGER_USERNAME: ci-docs
+      SWAGGER_PASSWORD: ci-docs-fixture-not-for-production
+      COMPOSE_PARALLEL_LIMIT: 1
+      COMPOSE_PROFILES: ''
+      SLACK_WEBHOOK_URL: ''
+      FCM_SERVER_KEY: ''
+      SMTP_USER: ''
+      SMTP_PASS: ''
+      STRIPE_SECRET_KEY: ''
+      STRIPE_WEBHOOK_SECRET: ''
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: bash -n infra/hostinger/install.sh
-      - name: Validate effective Hostinger Compose configuration
-        run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml config --quiet
-      - name: Validate optional transcription worker configuration
-        run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml --profile transcription config --quiet
-      - run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml build --no-cache
+      - name: Prepare a fresh GitHub-hosted runner's synthetic storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The overlay intentionally uses fixed production-like names. Never
+          # execute this smoke against an existing stack or a remote daemon.
+          docker --host unix:///var/run/docker.sock info >/dev/null
+          storage=$(mktemp -d "$RUNNER_TEMP/aureum-call-ci-recordings.XXXXXX")
+          sudo chown 1000:1000 "$storage"
+          sudo chmod 0700 "$storage"
+          printf 'HOST_RECORDINGS_PATH=%s\n' "$storage" >> "$GITHUB_ENV"
+      - name: Validate exact Hostinger Compose bindings and private worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() { docker --host unix:///var/run/docker.sock compose --env-file /dev/null -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml "$@"; }
+          compose config --quiet
+          compose --profile transcription config --quiet
+          # No effective config (even with fixture passwords) is logged.
+          compose --profile '*' config --format json > "$RUNNER_TEMP/aureum-call-ci-compose.json"
+          python3 - "$RUNNER_TEMP/aureum-call-ci-compose.json" <<'PY'
+          import json, os, pathlib, sys
+          from urllib.parse import urlsplit
+          config = json.load(open(sys.argv[1]))
+          assert config['name'] == 'aureum-call-ci'
+          expected = {'postgres': ('5533', 5432), 'redis': ('6479', 6379), 'api': ('3100', 3000), 'admin': ('5273', 80)}
+          services = config['services']
+          for name, service in services.items():
+              ports = service.get('ports', [])
+              if name in expected:
+                  assert len(ports) == 1 and (str(ports[0]['published']), int(ports[0]['target'])) == expected[name] and ports[0]['host_ip'] == '127.0.0.1', name
+              else:
+                  assert not ports, name
+              assert set(service.get('networks', {})) == {'aureum-call-net'}, name
+          api, migrate, worker = (services[name] for name in ('api', 'migrate', 'transcription-worker'))
+          assert api['depends_on']['migrate']['condition'] == 'service_completed_successfully'
+          assert worker['depends_on']['migrate']['condition'] == 'service_completed_successfully'
+          assert worker['profiles'] == ['transcription'] and worker['read_only'] is True
+          assert api['environment']['MIGRATIONS_EXTERNAL'] == 'true'
+          assert urlsplit(api['environment']['DATABASE_URL']).username != urlsplit(migrate['environment']['MIGRATION_DATABASE_URL']).username
+          for service in (api, worker):
+              assert 'MIGRATION_DATABASE_URL' not in service['environment'] and 'POSTGRES_PASSWORD' not in service['environment']
+              assert service['environment']['TRANSCRIPTION_ENABLED'] == service['environment']['TRANSCRIPTION_WORKER_ENABLED'] == 'false'
+              assert len(service['volumes']) == 1 and service['volumes'][0]['type'] == 'bind'
+              assert pathlib.Path(service['volumes'][0]['source']).resolve() == pathlib.Path(os.environ['HOST_RECORDINGS_PATH']).resolve()
+          assert worker['volumes'][0]['read_only'] is True
+          assert not any(v.get('target') == '/docker-entrypoint-initdb.d' for v in services['postgres'].get('volumes', []))
+          print('HOSTINGER_COMPOSE_ISOLATION_OK')
+          PY
+      - name: Build and smoke-test fresh local containers (no deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
+          compose() { docker_local compose --env-file /dev/null -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml "$@"; }
+          # Do not operate on any colliding names/volumes or existing project.
+          test -z "$(docker_local ps -aq --filter label=com.docker.compose.project=aureum-call-ci)"
+          for service in postgres redis migrate api admin backup transcription-worker; do
+            if docker_local container inspect "aureum-call-$service" >/dev/null 2>&1; then
+              echo "Unexpected existing container aureum-call-$service" >&2; exit 1
+            fi
+          done
+          if docker_local network inspect aureum-call-net >/dev/null 2>&1; then
+            echo 'Unexpected existing network' >&2; exit 1
+          fi
+          for volume in pgdata redisdata recordings backups; do
+            if docker_local volume inspect "aureum-call-ci_$volume" >/dev/null 2>&1; then
+              echo "Unexpected existing volume $volume" >&2; exit 1
+            fi
+          done
+          for port in 3100 5273 5533 6479; do
+            if [[ -n "$(ss -H -ltn "sport = :$port")" ]]; then
+              echo "Unexpected listener on smoke-test port $port" >&2; exit 1
+            fi
+          done
+          # Only this job's newly created containers may be stopped. Volumes
+          # are not removed; GitHub discards the ephemeral runner afterward.
+          cleanup() {
+            status=$?
+            if (( status != 0 )); then
+              compose ps -a || true
+              compose logs --tail=100 api migrate postgres redis admin || true
+            fi
+            compose stop --timeout 15 api admin postgres redis migrate || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+          compose build --no-cache api admin
+          compose up -d --no-build --wait --wait-timeout 120 postgres redis
+          compose up --no-build --no-deps --force-recreate --abort-on-container-exit --exit-code-from migrate migrate
+          compose up -d --no-build --no-deps --wait --wait-timeout 180 api admin
+          compose exec -T api node -e 'const fs=require("node:fs"); fs.accessSync(process.env.RECORDING_STORAGE_PATH,fs.constants.R_OK|fs.constants.W_OK)'
+          for url in http://127.0.0.1:3100/v1/health http://127.0.0.1:5273/v1/health; do
+            curl --fail --silent --show-error --max-time 15 "$url" | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["status"]=="ok"; assert all(h["checks"][k].startswith("ok") for k in ("database","redis","storage"))'
+          done
+          curl --fail --silent --show-error --max-time 15 http://127.0.0.1:5273/ > "$RUNNER_TEMP/aureum-call-ci-admin.html"
+          grep -Eq '<title>[^<]*Aureum[^<]*</title>' "$RUNNER_TEMP/aureum-call-ci-admin.html"
+          test "$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3100/v1/docs-json)" = 401
+          curl --fail --silent --show-error --max-time 15 --user "$SWAGGER_USERNAME:$SWAGGER_PASSWORD" http://127.0.0.1:3100/v1/docs-json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["info"]["title"]=="Aureum Call Intelligence API"'
+          # Verify the Engine.IO websocket handshake through the API AND the
+          # nginx admin proxy. No authenticated user or real provider request.
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const handshake = (port) => new Promise((resolve, reject) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`);
+            const timeout = setTimeout(() => { ws.close(); reject(new Error(`Websocket timeout on ${port}`)); }, 10000);
+            ws.addEventListener('error', () => { clearTimeout(timeout); reject(new Error(`Websocket error on ${port}`)); }, { once: true });
+            ws.addEventListener('message', (event) => {
+              try { assert.equal(typeof event.data, 'string'); assert.ok(event.data.startsWith('0')); assert.ok(JSON.parse(event.data.slice(1)).sid); resolve(); }
+              catch (err) { reject(err); }
+              finally { clearTimeout(timeout); ws.close(); }
+            }, { once: true });
+          });
+          Promise.all([handshake(3100), handshake(5273)]).then(() => console.log('WEBSOCKET_PROXY_OK')).catch(err => { console.error(err); process.exitCode = 1; });
+          JS
+          echo 'DOCKER_ISOLATED_STARTUP_SMOKE_OK'
