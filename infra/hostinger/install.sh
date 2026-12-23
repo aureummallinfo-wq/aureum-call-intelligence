@@ -161,6 +161,7 @@ if [[ ! -e .env ]]; then
   set_env PHONE_ENCRYPTION_KEY_B64 "$(openssl rand -base64 32)"
   set_env PHONE_MATCH_KEY_B64 "$(openssl rand -base64 32)"
   set_env NODE_ENV production
+  set_env PUBLIC_SIGNUP_ENABLED false
   set_env API_BASE_URL https://api.aureummall.info
   set_env APP_URL https://app.aureummall.info
   set_env CORS_ORIGINS https://app.aureummall.info
@@ -217,6 +218,8 @@ a, m, p = (s[n].get("environment", {}) for n in ("api", "migrate", "postgres"))
 check("MIGRATION_DATABASE_URL" not in a and "POSTGRES_PASSWORD" not in a,
       "API must not receive privileged DB credentials")
 check(a.get("MIGRATIONS_EXTERNAL") == "true", "API must not execute migrations")
+check(a.get("PUBLIC_SIGNUP_ENABLED") in ("true", "false"),
+      "PUBLIC_SIGNUP_ENABLED must be an explicit boolean")
 check(a.get("RECORDING_RETENTION_ENABLED") == "false",
       "Disable destructive recording retention before running the installer; approve the policy separately")
 check(s["api"].get("depends_on", {}).get("migrate", {}).get("condition") == "service_completed_successfully",

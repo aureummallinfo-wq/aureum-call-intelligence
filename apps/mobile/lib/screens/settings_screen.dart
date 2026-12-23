@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
@@ -98,7 +98,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: const Text('Automatically upload call logs when connected', style: TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
                     value: autoSync,
                     onChanged: (v) => setState(() => autoSync = v),
-                    activeColor: AureumBrand.primaryBright,
+                    activeThumbColor: AureumBrand.primaryBright,
                   ),
                   Divider(height: 1, color: AureumBrand.border.withValues(alpha: .3)),
                   SwitchListTile(
@@ -106,7 +106,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: const Text('Record business calls on certified devices', style: TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
                     value: recordingEnabled,
                     onChanged: (v) => setState(() => recordingEnabled = v),
-                    activeColor: AureumBrand.primaryBright,
+                    activeThumbColor: AureumBrand.primaryBright,
                   ),
                 ]),
               ),
@@ -155,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     keyboardType: TextInputType.url,
                   ),
                   const SizedBox(height: 8),
-                  Text('Call events will be sent to this URL in real time.', style: TextStyle(fontSize: 12, color: AureumBrand.textMuted)),
+                  const Text('Call events will be sent to this URL in real time.', style: TextStyle(fontSize: 12, color: AureumBrand.textMuted)),
                 ]),
               ),
 

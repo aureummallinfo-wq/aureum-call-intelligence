@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { IsEmail, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 
@@ -82,6 +82,14 @@ export class AuthController {
   @Throttle({ short: { ttl: 60_000, limit: 5 } })
   @Post('signup')
   async signup(@Body() body: SignupDto) {
+    // Production starts as an owner-provisioned pilot. Do not create a tenant,
+    // issue tokens, or send mail until public onboarding is explicitly enabled.
+    if (process.env.NODE_ENV === 'production' && process.env.PUBLIC_SIGNUP_ENABLED !== 'true') {
+      throw new ForbiddenException({
+        code: 'PUBLIC_SIGNUP_DISABLED',
+        message: 'Public signup is disabled. Contact your administrator for access.',
+      });
+    }
     const result = await this.auth.signup(body.email, body.password, body.displayName, body.companyName, body.slug);
     this.email.sendWelcome(body.email, body.companyName).catch(() => {});
     if (result.verifyToken) {

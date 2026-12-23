@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../brand/brand_config.dart';
 import '../data/api_client.dart';
@@ -108,10 +108,10 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
       if (mounted) {
         setState(() => saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Row(children: [
-            const Icon(Icons.check_circle_rounded, color: AureumBrand.success, size: 18),
-            const SizedBox(width: 8),
-            const Text('Outcome saved to offline queue'),
+          const SnackBar(content: Row(children: [
+            Icon(Icons.check_circle_rounded, color: AureumBrand.success, size: 18),
+            SizedBox(width: 8),
+            Text('Outcome saved to offline queue'),
           ])),
         );
       }
@@ -197,25 +197,27 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
                   ),
                   child: Row(children: [
                     GestureDetector(
-                      onTap: _togglePlayback,
+                      onTap: _loadingRecording || _player == null ? null : _togglePlayback,
                       child: Container(
                         width: 40, height: 40,
-                        decoration: BoxDecoration(shape: BoxShape.circle, gradient: AureumBrand.primaryGradient),
-                        child: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
+                        decoration: const BoxDecoration(shape: BoxShape.circle, gradient: AureumBrand.primaryGradient),
+                        child: _loadingRecording
+                            ? const Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)))
+                            : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       SliderTheme(
-                        data: SliderThemeData(
+                          data: const SliderThemeData(
                           trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                            thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
+                            overlayShape: RoundSliderOverlayShape(overlayRadius: 14),
                           activeTrackColor: AureumBrand.primaryBright,
                           inactiveTrackColor: AureumBrand.border,
                           thumbColor: AureumBrand.primaryBright,
                         ),
-                        child: Slider(value: progress.clamp(0.0, 1.0), onChanged: _seekTo),
+                          child: Slider(value: progress.clamp(0.0, 1.0), onChanged: _loadingRecording || _player == null ? null : _seekTo),
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -247,7 +249,7 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
               const Text('After-call outcome', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
-                value: disposition,
+                initialValue: disposition,
                 decoration: const InputDecoration(labelText: 'Disposition'),
                 items: const [
                   'Select outcome', 'Interested', 'Not interested', 'Callback',

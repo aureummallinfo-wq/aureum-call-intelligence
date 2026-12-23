@@ -1,9 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
 import '../models/call_record.dart';
-import '../platform/native_bridge.dart';
 import 'call_detail.dart';
 import 'device_health.dart';
 import 'settings_screen.dart';
@@ -102,7 +101,7 @@ class DashboardScreen extends StatelessWidget {
                           Text(controller.employeeName, style: const TextStyle(color: AureumBrand.textSecondary, fontSize: 13)),
                         ],
                       )),
-                      _NotificationBell(hasNew: true),
+                      const _NotificationBell(hasNew: true),
                     ]),
                   ),
                 ),
@@ -113,7 +112,7 @@ class DashboardScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
             sliver: SliverList.list(children: [
               if (controller.errorMessage != null) ...[
-                HealthBanner(title: 'Could not load data', message: 'Pull down to retry.', icon: Icons.cloud_off_rounded, color: AureumBrand.warning),
+                const HealthBanner(title: 'Could not load data', message: 'Pull down to retry.', icon: Icons.cloud_off_rounded, color: AureumBrand.warning),
                 const SizedBox(height: 14),
               ],
               HealthBanner(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../brand/brand_config.dart';
 import '../platform/native_bridge.dart';
@@ -425,7 +425,7 @@ class _DisclosureScreenState extends State<DisclosureScreen> {
           GlassCard(
             padding: const EdgeInsets.all(14),
             child: DropdownButtonFormField<String>(
-              value: selected.code,
+              initialValue: selected.code,
               decoration: const InputDecoration(
                 labelText: 'Jurisdiction',
                 border: OutlineInputBorder(),
@@ -444,10 +444,10 @@ class _DisclosureScreenState extends State<DisclosureScreen> {
           _DisclosureItem(icon: Icons.gavel_rounded, title: 'Legal rule', text: selected.recordingRule),
           _DisclosureItem(icon: Icons.record_voice_over_rounded, title: 'Your obligation', text: selected.consentNote),
           _DisclosureItem(icon: Icons.menu_book_rounded, title: 'Applicable law', text: selected.law),
-          _DisclosureItem(icon: Icons.phone_in_talk_outlined, title: 'What we collect', text: 'Number, direction, time, duration, selected SIM and CRM outcome.'),
+          const _DisclosureItem(icon: Icons.phone_in_talk_outlined, title: 'What we collect', text: 'Number, direction, time, duration, selected SIM and CRM outcome.'),
           if (AureumBrand.enterpriseRecorderEnabled)
-            _DisclosureItem(icon: Icons.graphic_eq_rounded, title: 'Audio recording', text: 'Audio captured on certified company devices under company policy.'),
-          _DisclosureItem(icon: Icons.admin_panel_settings_outlined, title: 'Access control', text: 'Playback, export, and deletion are permissioned and audited.'),
+            const _DisclosureItem(icon: Icons.graphic_eq_rounded, title: 'Audio recording', text: 'Audio captured on certified company devices under company policy.'),
+          const _DisclosureItem(icon: Icons.admin_panel_settings_outlined, title: 'Access control', text: 'Playback, export, and deletion are permissioned and audited.'),
           const SizedBox(height: 12),
           CheckboxListTile(value: understood, onChanged: (v) => setState(() => understood = v ?? false), contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, title: const Text('I understand the rules for my jurisdiction.')),
           CheckboxListTile(value: businessOnly, onChanged: (v) => setState(() => businessOnly = v ?? false), contentPadding: EdgeInsets.zero, controlAffinity: ListTileControlAffinity.leading, title: const Text('I will use the selected SIM only for approved business calls.')),
@@ -560,7 +560,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
               child: Row(children: [
                 Container(
                   width: 24, height: 24,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: AureumBrand.successSoft),
+                  decoration: const BoxDecoration(shape: BoxShape.circle, color: AureumBrand.successSoft),
                   child: const Icon(Icons.check_rounded, color: AureumBrand.success, size: 14),
                 ),
                 const SizedBox(width: 10),

@@ -43,6 +43,11 @@ Thumbs.db
 # Recording data
 data/
 /data/
+# These two Dart source files are application code, not recording data.
+!/apps/mobile/lib/data/
+/apps/mobile/lib/data/*
+!/apps/mobile/lib/data/api_client.dart
+!/apps/mobile/lib/data/auth_store.dart
 
 # Terraform
 infra/terraform/.terraform/

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract final class AureumBrand {
   static const appName = 'Aureum Call Intelligence';
@@ -124,7 +124,7 @@ abstract final class AureumBrand {
         labelStyle: const TextStyle(color: textSecondary, fontSize: 14),
         hintStyle: const TextStyle(color: textMuted, fontSize: 14),
       ),
-      navigationBarTheme: NavigationBarThemeData(
+      navigationBarTheme: const NavigationBarThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         indicatorColor: primarySoft,
@@ -145,7 +145,7 @@ abstract final class AureumBrand {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(54),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          side: BorderSide(color: border),
+          side: const BorderSide(color: border),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),

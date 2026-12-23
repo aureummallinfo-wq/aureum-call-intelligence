@@ -14,7 +14,8 @@ concurrency:
 jobs:
   mobile:
     name: Flutter analysis, tests and Android debug builds
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 provides the preinstalled Android SDK and command-line tools.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
@@ -53,7 +54,14 @@ jobs:
         id: android_sdk
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: |
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          test -d "$ANDROID_HOME/cmdline-tools"
+          sdkmanager_path="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' -print | sort -V | tail -n 1)"
+          test -x "$sdkmanager_path"
+          apkanalyzer_path="$(dirname "$sdkmanager_path")/apkanalyzer"
+          test -x "$apkanalyzer_path"
+          printf 'APK_ANALYZER=%s\n' "$apkanalyzer_path" >> "$GITHUB_ENV"
+          "$sdkmanager_path" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          chmod +x android/gradlew
           flutter precache --android
       - name: Build Play debug APK (recorder disabled)
         if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
@@ -61,7 +69,7 @@ jobs:
           flutter build apk --debug --no-pub --flavor play --dart-define=ENTERPRISE_RECORDER=false
           apk=build/app/outputs/flutter-apk/app-play-debug.apk
           test -s "$apk"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/play-manifest.xml"
+          "$APK_ANALYZER" manifest print "$apk" > "$RUNNER_TEMP/play-manifest.xml"
           if grep -E 'android\.permission\.(RECORD_AUDIO|CAPTURE_AUDIO_OUTPUT|FOREGROUND_SERVICE_MICROPHONE)|CallRecorderService|RecorderAccessibilityService' "$RUNNER_TEMP/play-manifest.xml"; then
             echo 'Unexpected recorder permission or service in Play APK' >&2
             exit 1
@@ -74,7 +82,7 @@ jobs:
           flutter build apk --debug --no-pub --flavor enterprise --dart-define=ENTERPRISE_RECORDER=true
           apk=build/app/outputs/flutter-apk/app-enterprise-debug.apk
           test -s "$apk"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/enterprise-manifest.xml"
+          "$APK_ANALYZER" manifest print "$apk" > "$RUNNER_TEMP/enterprise-manifest.xml"
           grep -F 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/enterprise-manifest.xml"
           grep -F 'CallRecorderService' "$RUNNER_TEMP/enterprise-manifest.xml"
           grep -F 'RecorderAccessibilityService' "$RUNNER_TEMP/enterprise-manifest.xml"
