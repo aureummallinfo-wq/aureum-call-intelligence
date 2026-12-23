@@ -11,21 +11,34 @@ export interface EmailOptions {
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private transporter: nodemailer.Transporter;
+  private readonly transporter?: nodemailer.Transporter;
 
   constructor() {
-    this.transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: parseInt(process.env.SMTP_PORT || '587', 10),
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
+    // Tests must remain offline even when a developer or CI runner inherits
+    // valid SMTP credentials. Never attempt anonymous/default-host delivery.
+    if (process.env.NODE_ENV === 'test') return;
+    const host = process.env.SMTP_HOST?.trim();
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASS;
+    const port = Number(process.env.SMTP_PORT || '587');
+    if (!host || !user?.trim() || !pass?.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+      this.logger.warn('SMTP delivery is disabled: configuration is incomplete or invalid.');
+      return;
+    }
+    try {
+      this.transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: process.env.SMTP_SECURE === 'true',
+        auth: { user, pass },
+      });
+    } catch {
+      this.logger.warn('SMTP delivery is disabled: transport initialization failed.');
+    }
   }
 
   async send(options: EmailOptions): Promise<void> {
+    if (!this.transporter) throw new Error('Email delivery is disabled or not configured.');
     try {
       await this.transporter.sendMail({
         from: process.env.SMTP_FROM || '"Aureum Call Intelligence" <noreply@aureum.io>',
@@ -34,10 +47,12 @@ export class EmailService {
         html: options.html,
         text: options.text,
       });
-      this.logger.log(`Email sent to ${options.to}: ${options.subject}`);
-    } catch (err) {
-      this.logger.error(`Failed to send email to ${options.to}`, (err as Error).stack);
-      throw err;
+      this.logger.log('SMTP email delivery completed.');
+    } catch {
+      // Provider errors may include recipient addresses, message content,
+      // credentials or authentication/reset links. Do not log or rethrow them.
+      this.logger.error('SMTP email delivery failed.');
+      throw new Error('Email delivery failed.');
     }
   }
 

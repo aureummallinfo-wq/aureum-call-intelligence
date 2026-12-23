@@ -9,12 +9,45 @@ permissions:
 
 concurrency:
   group: mobile-qa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  mobile:
-    name: Flutter analysis, tests and Android debug builds
+  flutter-checks:
+    name: Flutter analysis and tests
     # Ubuntu 24.04 provides the preinstalled Android SDK and command-line tools.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/mobile
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Match the locally inspected stable SDK release, not a floating channel.
+      - name: Install official Flutter 3.50.1 SDK
+        run: |
+          git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Initialize Flutter and resolve mobile dependencies
+        id: dependencies
+        run: |
+          flutter --version
+          flutter config --no-analytics
+          flutter pub get
+      # Run each diagnostic even when another fails, but preserve every failure
+      # in the overall check result.
+      - name: Analyze Flutter source
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: flutter analyze
+      - name: Run Flutter tests
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: flutter test
+
+  android-builds:
+    name: Android Play and enterprise debug builds
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -29,8 +62,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      # Match the locally inspected stable SDK release, not a floating channel.
       - name: Install official Flutter 3.50.1 SDK
         run: |
           git clone --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -42,14 +73,7 @@ jobs:
           flutter --version
           flutter config --no-analytics
           flutter pub get
-      # Run each diagnostic even when another fails, but preserve every failure
-      # in the overall check result. No APK is uploaded or release-signed.
-      - name: Analyze Flutter source
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: flutter analyze
-      - name: Run Flutter tests
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: flutter test
+      # No APK is uploaded or release-signed.
       - name: Prepare Android SDK packages
         id: android_sdk
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

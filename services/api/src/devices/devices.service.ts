@@ -46,7 +46,7 @@ export class DevicesService {
       if (authorized.rowCount !== 1) throw new ForbiddenException('Insufficient permissions to enroll a device');
       const inserted = await client.query(
         `insert into devices (tenant_id, employee_external_id, employee_id, credential_hash, status, enrollment_code_hash)
-         select $1, $2, e.id, $3, 'pending', $4 from employees e
+         select e.tenant_id, e.id::text, e.id, $3, 'pending', $4 from employees e
          where e.tenant_id = $1 and e.id = $2::uuid and e.status = 'active'`,
         [tenantId, employeeId, codeHash, codeHash],
       );
