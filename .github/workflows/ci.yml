@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  api-lint-build:
+    name: API — Lint & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/api/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Verify emitted application module loads at runtime
+        run: node -e "require('reflect-metadata'); require('./dist/app.module.js'); console.log('APP_MODULE_IMPORT_OK')"
+      - run: npm run lint --if-present
+
+  api-test:
+    name: API — Integration Tests
+    runs-on: ubuntu-latest
+    needs: api-lint-build
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aureum_test
+          POSTGRES_USER: aureum_owner
+          POSTGRES_PASSWORD: testpass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aureum_owner -d aureum_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: services/api
+    env:
+      MIGRATION_DATABASE_URL: postgres://aureum_owner:testpass@localhost:5432/aureum_test
+      DATABASE_URL: postgres://aureum_call_runtime:runtime-test-pass@localhost:5432/aureum_test
+      POSTGRES_RUNTIME_USER: aureum_call_runtime
+      POSTGRES_RUNTIME_PASSWORD: runtime-test-pass
+      MIGRATIONS_EXTERNAL: 'true'
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-test-secret-not-for-production
+      ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      PHONE_ENCRYPTION_KEY_B64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      PHONE_MATCH_KEY_B64: YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=
+      RECORDING_STORAGE_PATH: ${{ runner.temp }}/aureum-test-recordings
+      STORAGE_BACKEND: local
+      TRANSCRIPTION_ENABLED: 'false'
+      TRANSCRIPTION_WORKER_ENABLED: 'false'
+      TRANSCRIPTION_MEDIA_QA: 'true'
+      # Test suites make many loopback requests; keep guards active but allow
+      # rapid deterministic fixture traffic. Production defaults are unchanged.
+      THROTTLE_SHORT_LIMIT: '1000'
+      THROTTLE_MEDIUM_LIMIT: '2000'
+      API_BASE_URL: http://localhost:3000
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/api/package-lock.json
+      - run: npm ci
+      - name: Build migration CLI
+        run: npm run build
+      - name: Run migrations and provision restricted runtime role
+        run: npm run migrate
+      - name: Re-run migrator (ledger and grants must be idempotent)
+        run: npm run migrate
+      - name: Verify synthetic audio validation tooling
+        run: ffmpeg -version && ffprobe -version
+      - name: Run integration tests
+        run: npm test -- --runInBand --detectOpenHandles
+
+  admin-build:
+    name: Admin Dashboard — Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/admin/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npm run build
+
+  docker-build:
+    name: Docker — Build Images
+    runs-on: ubuntu-latest
+    needs: [api-test, admin-build]
+    env:
+      POSTGRES_PASSWORD: ci-owner-password
+      POSTGRES_RUNTIME_PASSWORD: ci-runtime-password
+      REDIS_PASSWORD: ci-redis-password
+      JWT_SECRET: ci-test-secret-not-for-production
+      ENCRYPTION_MASTER_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      PHONE_ENCRYPTION_KEY_B64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      PHONE_MATCH_KEY_B64: YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n infra/hostinger/install.sh
+      - name: Validate effective Hostinger Compose configuration
+        run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml config --quiet
+      - name: Validate optional transcription worker configuration
+        run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml --profile transcription config --quiet
+      - run: docker compose -p aureum-call-ci -f docker-compose.yml -f docker-compose.hostinger.yml build --no-cache

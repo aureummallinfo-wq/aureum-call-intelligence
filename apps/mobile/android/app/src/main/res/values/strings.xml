@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aureum Call Intelligence</string>
+    <string name="accessibility_service_description">Aureum uses this service to automatically record phone calls for your sales team analytics. No window content is accessed. Only call state changes are monitored to start and stop recording.</string>
+</resources>

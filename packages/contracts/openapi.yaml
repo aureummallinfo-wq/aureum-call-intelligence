@@ -1,0 +1,218 @@
+openapi: 3.1.0
+info:
+  title: Aureum Call Tracking API
+  version: 0.1.0
+  description: >-
+    Initial metadata-ingestion contract. This contract is intentionally small;
+    recording upload, CRM delivery, user authentication, and administration
+    endpoints are added only after their security designs are approved.
+servers:
+  - url: https://api.example.invalid/v1
+    description: Placeholder; replace through deployment configuration.
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check API and database readiness
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /calls/batch:
+    post:
+      operationId: ingestCallBatch
+      summary: Idempotently ingest completed Android call events
+      description: >-
+        Acknowledges each stable client event ID. Replaying an event does not
+        create another call or CRM outbox event. Recording availability never
+        changes acceptance of valid call metadata.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/DeviceToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchCallIngestion'
+      responses:
+        '200':
+          description: Every valid event was accepted or identified as a duplicate.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/IdempotencyConflict'
+components:
+  parameters:
+    TenantId:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    DeviceId:
+      name: X-Device-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    DeviceToken:
+      name: X-Device-Token
+      in: header
+      required: true
+      description: Rotatable device credential; never write this value to logs.
+      schema: { type: string, minLength: 32, maxLength: 512 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Retry-group key retained for audit; stable eventId values enforce per-call idempotency.
+      schema: { type: string, minLength: 1, maxLength: 180 }
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema: { type: string, maxLength: 180 }
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, database, time]
+      properties:
+        status: { type: string, const: ok }
+        database: { type: string, const: ok }
+        time: { type: string, format: date-time }
+    BatchCallIngestion:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/CallEvent'
+    CallEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - eventId
+        - sourceCallId
+        - occurredAt
+        - durationSeconds
+        - direction
+        - result
+        - remoteNumberState
+      properties:
+        eventId: { type: string, format: uuid }
+        sourceCallId: { type: string, maxLength: 180 }
+        occurredAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+        durationSeconds: { type: integer, minimum: 0, maximum: 86400 }
+        direction: { type: string, enum: [incoming, outgoing] }
+        result: { type: string, enum: [connected, missed, rejected, unanswered] }
+        remoteNumberState:
+          type: string
+          enum: [present, withheld, unknown, non_e164]
+          description: >-
+            Describes whether a usable E.164 number exists. Private, unknown,
+            and non-E.164 source strings must not be sent as raw values.
+        remoteNumberE164:
+          type: string
+          pattern: '^\+[1-9]\d{6,14}$'
+          description: Required only for present; encrypted before persistence and excluded from logs.
+        phoneAccountRef: { type: string, maxLength: 180 }
+        simEvidence:
+          $ref: '#/components/schemas/SimEvidence'
+      allOf:
+        - if:
+            properties:
+              remoteNumberState: { const: present }
+          then:
+            required: [remoteNumberE164]
+          else:
+            not:
+              required: [remoteNumberE164]
+    SimEvidence:
+      type: object
+      additionalProperties: false
+      required: [source, confidence]
+      properties:
+        source:
+          type: string
+          enum: [phone_account, subscription, user_selected, unknown]
+        confidence:
+          type: string
+          enum: [high, medium, low, unknown]
+        slotIndex: { type: integer, minimum: 0, maximum: 7 }
+        displayLabel: { type: string, maxLength: 80 }
+    IngestionResponse:
+      type: object
+      required: [correlationId, received, acknowledgements]
+      properties:
+        correlationId: { type: string }
+        received: { type: integer, minimum: 1, maximum: 100 }
+        acknowledgements:
+          type: array
+          items:
+            $ref: '#/components/schemas/CallAcknowledgement'
+    CallAcknowledgement:
+      type: object
+      required: [eventId, callId, status]
+      properties:
+        eventId: { type: string, format: uuid }
+        callId: { type: string, format: uuid }
+        status: { type: string, enum: [accepted, duplicate] }
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        correlationId: { type: string }
+        field: { type: string }
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      required: [field, messages]
+      properties:
+        field: { type: string }
+        messages:
+          type: array
+          items: { type: string }
+  responses:
+    InvalidRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Device credential is missing, invalid, or revoked
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    IdempotencyConflict:
+      description: The event ID was previously used for different call data.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ServiceUnavailable:
+      description: API dependency is unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }

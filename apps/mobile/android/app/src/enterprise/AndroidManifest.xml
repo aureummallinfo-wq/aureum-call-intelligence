@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Enterprise-only: privileged permission for VOICE_CALL recording (both sides).
+         Granted via ADB: adb shell pm grant com.aureum.calltracking android.permission.CAPTURE_AUDIO_OUTPUT
+         or via device policy on managed devices. -->
+    <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT" />
+
+    <queries>
+        <package android:name="com.aureum.calltracking.recorder" />
+    </queries>
+</manifest>

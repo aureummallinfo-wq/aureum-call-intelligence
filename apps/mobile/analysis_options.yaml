@@ -1,0 +1,15 @@
+analyzer:
+  exclude:
+    - build/**
+
+linter:
+  rules:
+    avoid_print: true
+    avoid_unnecessary_containers: true
+    directives_ordering: true
+    prefer_final_fields: true
+    prefer_const_constructors: true
+    prefer_const_literals_to_create_immutables: true
+    sort_child_properties_last: true
+    use_super_parameters: true
+

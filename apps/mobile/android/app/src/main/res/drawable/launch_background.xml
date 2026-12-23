@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/aureum_navy" />
+    <item
+        android:width="72dp"
+        android:height="72dp"
+        android:gravity="center">
+        <shape android:shape="oval">
+            <solid android:color="@color/aureum_blue" />
+            <stroke
+                android:width="3dp"
+                android:color="@color/aureum_gold" />
+        </shape>
+    </item>
+</layer-list>

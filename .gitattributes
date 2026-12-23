@@ -1,0 +1,2 @@
+# Scripts must remain executable by Linux interpreters after Windows checkouts.
+*.sh text eol=lf

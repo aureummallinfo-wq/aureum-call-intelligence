@@ -1,0 +1,167 @@
+name: Dependency QA (release candidate only)
+
+on:
+  push:
+    branches: ['qa/release-readiness']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-nest-11:
+    name: Resolve and validate NestJS 11 lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/api
+    env:
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+      NPM_CONFIG_LEGACY_PEER_DEPS: 'false'
+      NPM_CONFIG_FORCE: 'false'
+      NPM_CONFIG_STRICT_PEER_DEPS: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Resolve only the mismatched NestJS family; retain the original lockfile
+      # so npm can preserve unrelated direct and transitive dependencies.
+      # These exact releases' tagged upstream manifests declare Nest 11 peers.
+      - name: Verify registry metadata and pin compatible direct dependencies
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const mainPins = {
+            '@nestjs/common': '11.2.14',
+            '@nestjs/core': '11.2.14',
+            '@nestjs/platform-express': '11.2.14',
+            '@nestjs/platform-socket.io': '11.2.14',
+            '@nestjs/websockets': '11.2.14',
+            '@nestjs/swagger': '11.4.8',
+          };
+          const devPins = { '@nestjs/testing': '11.2.14' };
+          const knownPeers = {
+            '@nestjs/core': { '@nestjs/common': '^11.0.0', '@nestjs/websockets': '^11.0.0' },
+            '@nestjs/platform-express': { '@nestjs/common': '^11.0.0', '@nestjs/core': '^11.0.0' },
+            '@nestjs/platform-socket.io': { '@nestjs/common': '^11.0.0', '@nestjs/websockets': '^11.0.0' },
+            '@nestjs/websockets': { '@nestjs/common': '^11.0.0', '@nestjs/core': '^11.0.0' },
+            '@nestjs/swagger': { '@nestjs/common': '^11.0.1', '@nestjs/core': '^11.0.1' },
+            '@nestjs/testing': { '@nestjs/common': '^11.0.0', '@nestjs/core': '^11.0.0' },
+          };
+          for (const [name, version] of Object.entries({ ...mainPins, ...devPins })) {
+            const metadata = JSON.parse(execFileSync('npm', [
+              'view', `${name}@${version}`, 'version', 'peerDependencies', 'dist.integrity', '--json',
+              '--fetch-retries=2', '--fetch-timeout=30000',
+            ], { encoding: 'utf8' }));
+            assert.equal(metadata.version, version, `${name} exact version missing`);
+            assert.match(metadata['dist.integrity'] || metadata.dist?.integrity || '', /^sha512-/u, `${name} missing registry integrity`);
+            for (const [peer, range] of Object.entries(knownPeers[name] || {})) {
+              assert.equal(metadata.peerDependencies[peer], range, `${name} unexpected peer ${peer}`);
+            }
+            console.log(`Verified official registry metadata: ${name}@${version}`);
+          }
+          const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          for (const [name, version] of Object.entries(mainPins)) {
+            assert.ok(manifest.dependencies[name], `Unexpected manifest missing dependency ${name}`);
+            manifest.dependencies[name] = version;
+          }
+          for (const [name, version] of Object.entries(devPins)) {
+            assert.ok(manifest.devDependencies[name], `Unexpected manifest missing dev dependency ${name}`);
+            manifest.devDependencies[name] = version;
+          }
+          const pinned = JSON.stringify(manifest, null, 2) + '\n';
+          fs.writeFileSync('package.json', pinned);
+          fs.writeFileSync(`${process.env.RUNNER_TEMP}/nest11-pinned-package.json`, pinned);
+          JS
+
+      - name: Regenerate and validate lockfile with strict peer resolution
+        shell: bash
+        run: |
+          npm install --package-lock-only --ignore-scripts --strict-peer-deps --no-audit --no-fund
+          cmp package.json "$RUNNER_TEMP/nest11-pinned-package.json"
+          npm ci --strict-peer-deps --no-audit --no-fund
+          if ! npm ls --all --omit=optional > "$RUNNER_TEMP/nest11-dependency-tree.txt"; then
+            tail -n 80 "$RUNNER_TEMP/nest11-dependency-tree.txt"
+            exit 1
+          fi
+          echo 'NPM_PEER_TREE_OK'
+          node <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          assert.equal(lock.lockfileVersion, 3);
+          for (const name of ['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', '@nestjs/platform-socket.io', '@nestjs/websockets', '@nestjs/swagger', '@nestjs/testing']) {
+            const version = manifest.dependencies[name] || manifest.devDependencies[name];
+            const expected = name === '@nestjs/swagger' ? '11.4.8' : '11.2.14';
+            const locked = lock.packages[`node_modules/${name}`];
+            const installed = JSON.parse(fs.readFileSync(`node_modules/${name}/package.json`, 'utf8'));
+            assert.equal(version, expected, `${name} incorrect manifest pin`);
+            assert.equal(locked.version, expected, `${name} incorrect lock version`);
+            assert.equal(installed.version, expected, `${name} incorrect installed version`);
+            assert.match(locked.resolved, /^https:\/\/registry\.npmjs\.org\//u, `${name} not from official npm registry`);
+            assert.match(locked.integrity, /^sha512-/u, `${name} missing integrity`);
+          }
+          console.log('DEPENDENCY_LOCK_VALIDATED');
+          JS
+
+      # Publish only the verified dependency files, before runtime/build steps.
+      # If runtime import fails later the validated artifact remains available;
+      # a failing resolution/install never creates a misleading artifact.
+      - name: Prepare exact dependency artifact and provenance
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/dependency-qa"
+          mkdir -p "$out"
+          cp package.json package-lock.json "$out/"
+          git diff --binary -- package.json package-lock.json > "$out/dependency.patch"
+          (
+            cd "$out"
+            sha256sum package.json package-lock.json dependency.patch > SHA256SUMS
+            printf 'source_commit=%s\n' "$GITHUB_SHA" > provenance.txt
+            printf 'node=%s\nnpm=%s\n' "$(node --version)" "$(npm --version)" >> provenance.txt
+            cat SHA256SUMS provenance.txt
+          )
+          # Only package metadata is emitted. This compact patch transport is
+          # also available if the artifact downloader is temporarily unavailable.
+          echo 'DEPENDENCY_PATCH_GZIP_BASE64_BEGIN'
+          gzip -cn "$out/dependency.patch" | base64 -w 120
+          echo 'DEPENDENCY_PATCH_GZIP_BASE64_END'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nest11-validated-dependencies-${{ github.sha }}
+          path: ${{ runner.temp }}/dependency-qa/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Exact dependency archive fallback (public package metadata only)
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/dependency-qa"
+          archive="$RUNNER_TEMP/dependency-files.tar.gz"
+          tar -C "$out" --format=ustar --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -cf - package.json package-lock.json | gzip -n > "$archive"
+          echo 'DEPENDENCY_FILES_SHA256_BEGIN'
+          sha256sum "$archive"
+          cat "$out/SHA256SUMS"
+          echo 'DEPENDENCY_FILES_SHA256_END'
+          echo 'DEPENDENCY_FILES_TAR_GZIP_BASE64_BEGIN'
+          base64 -w 3000 "$archive"
+          echo 'DEPENDENCY_FILES_TAR_GZIP_BASE64_END'
+
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Verify testing package and emitted application runtime imports
+        run: node -e "require('reflect-metadata'); require('@nestjs/testing'); require('./dist/app.module.js'); console.log('NEST_RUNTIME_IMPORT_OK')"

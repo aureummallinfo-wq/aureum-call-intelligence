@@ -1,0 +1,67 @@
+# Python/document generation
+__pycache__/
+*.py[cod]
+
+# Flutter/Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+pubspec.lock
+
+# Android/Gradle
+.gradle/
+**/local.properties
+**/key.properties
+*.jks
+*.keystore
+captures/
+
+# Node/NestJS
+node_modules/
+**/dist/
+npm-debug.log*
+
+# IDE and operating system
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Generated deliverables
+*.apk
+*.aab
+
+# Recording data
+data/
+/data/
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.backup
+infra/terraform/*.tfvars
+!infra/terraform/terraform.tfvars.example
+infra/terraform/.terraform.lock.hcl
+
+# Admin build output
+apps/admin/dist/
+
+# Logs
+*.log
+logs/
+
+# Read-only nested upstream checkout; the pinned fork lives under apps/
+research/JemRec-upstream/
+
+# Local SDKs used to build in this workspace
+.tooling/
+

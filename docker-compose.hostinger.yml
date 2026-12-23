@@ -1,0 +1,101 @@
+# Hostinger-specific overlay for a VPS that ALREADY runs other services.
+# Known in-use ports on this host: 3000 (Aureum Website Next.js), 3010,
+# 5432 (Aureum PostgreSQL), 5050 (pgAdmin), 5678 (n8n), 6379 (existing Redis),
+# 80/443/8443 (CloudPanel nginx).
+#
+# !override replaces the base compose ports list (not merges) so the
+# original 0.0.0.0 bindings never leak through.
+#
+# Usage: docker compose -p aureum-call -f docker-compose.yml -f docker-compose.hostinger.yml up -d
+# Requires Compose 2.24.4+.
+
+services:
+  postgres:
+    container_name: aureum-call-postgres
+    ports: !override
+      - "127.0.0.1:5533:5432"
+    networks:
+      - aureum-call-net
+    mem_limit: 1g
+    pids_limit: 256
+
+  redis:
+    container_name: aureum-call-redis
+    ports: !override
+      - "127.0.0.1:6479:6379"
+    networks:
+      - aureum-call-net
+    mem_limit: 256m
+    pids_limit: 128
+
+  migrate:
+    container_name: aureum-call-migrate
+    networks:
+      - aureum-call-net
+    mem_limit: 512m
+    pids_limit: 128
+
+  api:
+    container_name: aureum-call-api
+    ports: !override
+      - "127.0.0.1:3100:3000"
+    environment:
+      NODE_ENV: production
+      STORAGE_BACKEND: local
+      RECORDING_STORAGE_PATH: /data/recordings
+    volumes: !override
+      - type: bind
+        source: ${HOST_RECORDINGS_PATH:-./data/recordings}
+        target: /data/recordings
+        bind:
+          create_host_path: false
+    networks:
+      - aureum-call-net
+    mem_limit: 1536m
+    pids_limit: 256
+
+  admin:
+    container_name: aureum-call-admin
+    ports: !override
+      - "127.0.0.1:5273:80"
+    networks:
+      - aureum-call-net
+    mem_limit: 128m
+    pids_limit: 64
+
+  transcription-worker:
+    container_name: aureum-call-transcription-worker
+    volumes: !override
+      - type: bind
+        source: ${HOST_RECORDINGS_PATH:-./data/recordings}
+        target: /data/recordings
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - aureum-call-net
+
+  nginx:
+    # Even accidental profile activation cannot publish CloudPanel ports.
+    ports: !override []
+    profiles: !override
+      - disabled
+    networks:
+      - aureum-call-net
+
+  db-backup:
+    container_name: aureum-call-backup
+    volumes: !override
+      - ./infra/backup/backup.sh:/usr/local/bin/backup.sh:ro
+      - /var/backups/aureum-call:/backups
+    networks:
+      - aureum-call-net
+    mem_limit: 512m
+    pids_limit: 128
+    profiles:
+      - backup
+
+networks:
+  aureum-call-net:
+    name: aureum-call-net
+    driver: bridge
