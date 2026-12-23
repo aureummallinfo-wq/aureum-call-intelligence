@@ -14,4 +14,18 @@ void main() {
     expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     expect(find.text('Enterprise call tracking for teams'), findsOneWidget);
   });
+
+  testWidgets('employee login fits a compact phone without overflow', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await tester.pumpWidget(const AureumCallApp());
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Sign in securely'), findsOneWidget);
+    expect(find.text('Create one'), findsOneWidget);
+  });
 }

@@ -13,9 +13,19 @@ concurrency:
 
 jobs:
   resolve-nest-11:
-    name: Resolve and validate NestJS 11 lockfile
-    runs-on: ubuntu-latest
+    name: Resolve and validate NestJS 11 and Redis driver lockfile
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
     defaults:
       run:
         working-directory: services/api
@@ -32,8 +42,8 @@ jobs:
         with:
           node-version: 22
 
-      # Resolve only the mismatched NestJS family; retain the original lockfile
-      # so npm can preserve unrelated direct and transitive dependencies.
+      # Resolve only the mismatched NestJS family and missing Redis driver;
+      # retain the verified existing lockfile to preserve unrelated versions.
       # These exact releases' tagged upstream manifests declare Nest 11 peers.
       - name: Verify registry metadata and pin compatible direct dependencies
         shell: bash
@@ -49,6 +59,10 @@ jobs:
             '@nestjs/platform-socket.io': '11.2.14',
             '@nestjs/websockets': '11.2.14',
             '@nestjs/swagger': '11.4.8',
+            // BullMQ 6 treats ioredis as an optional peer; options-based Queue
+            // and Worker construction use it at runtime. Pin a verified 5.x
+            // release from redis/ioredis (tag v5.10.1), not a new major.
+            'ioredis': '5.10.1',
           };
           const devPins = { '@nestjs/testing': '11.2.14' };
           const knownPeers = {
@@ -72,8 +86,19 @@ jobs:
             console.log(`Verified official registry metadata: ${name}@${version}`);
           }
           const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const originalLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const bullmqVersion = originalLock.packages['node_modules/bullmq'].version;
+          const bullmqMetadata = JSON.parse(execFileSync('npm', [
+            'view', `bullmq@${bullmqVersion}`, 'version', 'peerDependencies', 'peerDependenciesMeta', '--json',
+            '--fetch-retries=2', '--fetch-timeout=30000',
+          ], { encoding: 'utf8' }));
+          assert.equal(bullmqMetadata.version, bullmqVersion);
+          assert.equal(bullmqMetadata.peerDependencies.ioredis, '>=5.0.0', 'Unexpected BullMQ Redis driver peer');
+          assert.equal(bullmqMetadata.peerDependenciesMeta.ioredis.optional, true);
+          console.log(`Verified BullMQ ${bullmqVersion} optional ioredis peer; declaring the application runtime dependency explicitly`);
           for (const [name, version] of Object.entries(mainPins)) {
-            assert.ok(manifest.dependencies[name], `Unexpected manifest missing dependency ${name}`);
+            if (name !== 'ioredis') assert.ok(manifest.dependencies[name], `Unexpected manifest missing dependency ${name}`);
+            else if (manifest.dependencies[name]) assert.equal(manifest.dependencies[name], version, 'Unexpected existing ioredis pin');
             manifest.dependencies[name] = version;
           }
           for (const [name, version] of Object.entries(devPins)) {
@@ -102,9 +127,9 @@ jobs:
           const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           assert.equal(lock.lockfileVersion, 3);
-          for (const name of ['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', '@nestjs/platform-socket.io', '@nestjs/websockets', '@nestjs/swagger', '@nestjs/testing']) {
+          for (const name of ['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', '@nestjs/platform-socket.io', '@nestjs/websockets', '@nestjs/swagger', '@nestjs/testing', 'ioredis']) {
             const version = manifest.dependencies[name] || manifest.devDependencies[name];
-            const expected = name === '@nestjs/swagger' ? '11.4.8' : '11.2.14';
+            const expected = name === 'ioredis' ? '5.10.1' : name === '@nestjs/swagger' ? '11.4.8' : '11.2.14';
             const locked = lock.packages[`node_modules/${name}`];
             const installed = JSON.parse(fs.readFileSync(`node_modules/${name}/package.json`, 'utf8'));
             assert.equal(version, expected, `${name} incorrect manifest pin`);
@@ -113,6 +138,7 @@ jobs:
             assert.match(locked.resolved, /^https:\/\/registry\.npmjs\.org\//u, `${name} not from official npm registry`);
             assert.match(locked.integrity, /^sha512-/u, `${name} missing integrity`);
           }
+          assert.equal(lock.packages['node_modules/ioredis'].dev, undefined, 'ioredis must be a production dependency');
           console.log('DEPENDENCY_LOCK_VALIDATED');
           JS
 
@@ -165,3 +191,48 @@ jobs:
       - run: npm run build
       - name: Verify testing package and emitted application runtime imports
         run: node -e "require('reflect-metadata'); require('@nestjs/testing'); require('./dist/app.module.js'); console.log('NEST_RUNTIME_IMPORT_OK')"
+
+      - name: Prove BullMQ options-based queue and worker use the Redis driver
+        env:
+          QA_REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        shell: bash
+        run: |
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { Redis } = require('ioredis');
+          const { Queue, Worker } = require('bullmq');
+          const connection = { host: '127.0.0.1', port: Number(process.env.QA_REDIS_PORT), db: 15, connectTimeout: 5000, retryStrategy: () => null };
+          assert(Number.isInteger(connection.port) && connection.port > 0);
+          const probe = new Redis({...connection, lazyConnect: true});
+          probe.on('error', () => undefined);
+          let queue, worker, deadline;
+          (async () => {
+            try {
+              await probe.connect();
+              assert.equal(await probe.ping(), 'PONG');
+              assert.equal(await probe.dbsize(), 0, 'Redis QA database must be empty');
+              // Both use implicit options-based driver construction, the same
+              // code path used by production startWorker. No external provider.
+              const name = 'aureum-dependency-redis-qa';
+              queue = new Queue(name, {connection: {...connection, maxRetriesPerRequest: 1}});
+              await queue.waitUntilReady();
+              worker = new Worker(name, async job => { assert.equal(job.name, 'synthetic'); assert.deepEqual(job.data, {}); return 'ok'; }, {connection: {...connection, maxRetriesPerRequest: null}});
+              const completed = new Promise((resolve, reject) => {
+                worker.on('error', reject);
+                worker.on('failed', (_, err) => reject(err));
+                worker.once('completed', (job, value) => { try { assert.equal(value, 'ok'); resolve(job.id); } catch(err) { reject(err); } });
+                deadline = setTimeout(() => reject(new Error('BullMQ Redis worker timeout')), 15000);
+              });
+              // Observe rejection promptly even if startup fails before await.
+              completed.catch(() => undefined);
+              await worker.waitUntilReady();
+              const job = await queue.add('synthetic', {});
+              assert.equal(await completed, job.id);
+              console.log('BULLMQ_REDIS_RUNTIME_OK');
+            } finally {
+              clearTimeout(deadline);
+              try { if (worker) await worker.close(); }
+              finally { try { if (queue) await queue.close(); } finally { probe.disconnect(); } }
+            }
+          })().catch(err => { console.error(err); process.exitCode = 1; });
+          JS

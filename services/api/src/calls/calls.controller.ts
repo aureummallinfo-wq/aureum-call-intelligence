@@ -14,14 +14,12 @@ import {
   Req,
   Res,
   UnauthorizedException,
-  UploadedFiles,
-  UseInterceptors,
 } from '@nestjs/common';
-import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { randomUUID } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { Request } from 'express';
+import multer = require('multer');
 
 import { CallsService, IngestionResponse } from './calls.service';
 import { BatchCallIngestionDto } from './dto/batch-call-ingestion.dto';
@@ -124,9 +122,9 @@ export class CallsController {
       throw new PayloadTooLargeException('Multipart request must provide a content length no greater than 55 MiB');
     }
 
-    // Parse multipart manually using multer
-    const multer = await import('multer');
-    const upload = multer.default({
+    // Multer exports a CommonJS function (`export = multer` in its types).
+    // A dynamic import transpiles to require() here and provides no `.default`.
+    const upload = multer({
       storage: multer.memoryStorage(),
       limits: { fileSize: MAX_RECORDING_SIZE, files: 101, fields: 1, fieldSize: 1024 * 1024, parts: 102 },
     });

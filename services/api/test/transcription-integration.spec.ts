@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, unlink, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path = require('node:path');
-import { Queue, RedisConnection } from 'bullmq';
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { AppModule } from '../src/app.module';
 import { DatabaseService } from '../src/database/database.service';
 import { AudioPayload, CartesiaProvider } from '../src/transcription/cartesia.provider';
@@ -128,7 +129,11 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
       username:redisUrl.username?decodeURIComponent(redisUrl.username):undefined,
       password:redisUrl.password?decodeURIComponent(redisUrl.password):undefined,
       maxRetriesPerRequest:1,connectTimeout:5000,retryStrategy:()=>null};
-    const redis=new RedisConnection(connection,{blocking:false});
+    // Own a raw, lazy client for the QA guard and cleanup, separate from the
+    // actual BullMQ worker/queue connections created by startWorker().
+    // This preserves an initialization error instead of masking it with a
+    // BullMQ RedisConnection.close() call before its internal driver exists.
+    const redis=new Redis({...connection,lazyConnect:true});
     redis.on('error',()=>undefined);
     let monitor:Queue|undefined,stopWorker:(()=>Promise<void>)|undefined;
     let workerTenant:TenantFixture|undefined,sampleDirectory:string|undefined,sampleFile:string|undefined;
@@ -136,12 +141,13 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
     const queueName='aureum-transcription-reconcile',schedulerId='transcription-reconciliation-v1';
     const observed:{digest:string;seconds:number;incomplete:boolean;model:string;language:string;keyMatched:boolean}[]=[];
     async function keys(pattern:string){
-      const client=await redis.client;
       let cursor='0';const found:string[]=[];
-      do{const page=await client.scan(cursor,{MATCH:pattern,COUNT:100});cursor=page[0];found.push(...page[1]);}while(cursor!=='0');
+      do{const page=await redis.scan(cursor,'MATCH',pattern,'COUNT',100);cursor=page[0];found.push(...page[1]);}while(cursor!=='0');
       return found;
     }
     try{
+      await redis.connect();
+      expect(await redis.ping()).toBe('PONG');
       if((await keys('*')).length)throw new Error('Refusing to run on non-empty Redis QA database 15');
       // The real worker enumerates all active tenants, so a dirty QA database
       // with another enabled provider configuration must not be used.
@@ -214,13 +220,15 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
         // No FLUSHDB, queue obliteration, database reset, or other queue deletion.
         try{
           await monitor?.close();
-          if(isolatedQueue){const ownedKeys=await keys('bull:'+queueName+':*');if(ownedKeys.length)await (await redis.client).del(...ownedKeys);}
+          if(isolatedQueue){const ownedKeys=await keys('bull:'+queueName+':*');if(ownedKeys.length)await redis.del(...ownedKeys);}
         }finally{
           process.env.REDIS_URL=originalRedis;
           mockProvider.testConnection.mockClear();mockProvider.transcribe.mockReset();
           if(sampleFile)await unlink(sampleFile).catch(()=>undefined);
           if(sampleDirectory)await rmdir(sampleDirectory).catch(()=>undefined);
-          await redis.close();
+          // Disconnect only our own guard client, including after a failed
+          // connect. Never clear the database or touch another queue.
+          redis.disconnect();
         }
       }
     }

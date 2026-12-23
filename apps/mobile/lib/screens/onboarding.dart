@@ -126,34 +126,32 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                             },
                             child: widget.loading
                                 ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                    Text('Sign in securely'),
-                                    SizedBox(width: 8),
+                                : const Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                                    Text('Sign in securely', textAlign: TextAlign.center),
                                     Icon(Icons.arrow_forward_rounded, size: 18),
                                   ]),
                           ),
                         ]),
                       ),
                       const SizedBox(height: 28),
-                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Container(
+                      Center(
+                        child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(99),
                             color: AureumBrand.surfaceRaised.withValues(alpha: .5),
                             border: Border.all(color: AureumBrand.border.withValues(alpha: .3)),
                           ),
-                          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                          child: const Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
                             Icon(Icons.shield_outlined, size: 14, color: AureumBrand.gold),
-                            SizedBox(width: 6),
-                            Text('End-to-end encrypted', style: TextStyle(color: AureumBrand.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
+                            Text('End-to-end encrypted', textAlign: TextAlign.center, style: TextStyle(color: AureumBrand.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
                           ]),
                         ),
-                      ]),
+                      ),
                       if (widget.onSignUp != null) ...[
                         const SizedBox(height: 20),
-                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          const Text("Don't have an account? ", style: TextStyle(color: AureumBrand.textMuted, fontSize: 13)),
+                        Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 4, children: [
+                          const Text("Don't have an account?", textAlign: TextAlign.center, style: TextStyle(color: AureumBrand.textMuted, fontSize: 13)),
                           GestureDetector(
                             onTap: widget.onSignUp,
                             child: const Text('Create one', style: TextStyle(color: AureumBrand.gold, fontSize: 13, fontWeight: FontWeight.w700)),
@@ -305,17 +303,16 @@ class _SignupScreenState extends State<SignupScreen> with SingleTickerProviderSt
                             },
                             child: widget.loading
                                 ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                                    Text('Create workspace'),
-                                    SizedBox(width: 8),
+                                : const Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                                    Text('Create workspace', textAlign: TextAlign.center),
                                     Icon(Icons.rocket_launch_rounded, size: 18),
                                   ]),
                           ),
                         ]),
                       ),
                       const SizedBox(height: 20),
-                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        const Text('Already have an account? ', style: TextStyle(color: AureumBrand.textMuted, fontSize: 13)),
+                      Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 4, children: [
+                        const Text('Already have an account?', textAlign: TextAlign.center, style: TextStyle(color: AureumBrand.textMuted, fontSize: 13)),
                         GestureDetector(
                           onTap: widget.onBack,
                           child: const Text('Sign in', style: TextStyle(color: AureumBrand.gold, fontSize: 13, fontWeight: FontWeight.w700)),
