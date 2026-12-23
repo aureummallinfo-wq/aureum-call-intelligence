@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Param, Post, Query } from '@nestjs/common';
 import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 class InviteEmployeeDto {
@@ -25,6 +25,7 @@ export class EmployeesController {
 
   @Post('invite')
   @Roles('owner', 'admin')
+  @Header('Cache-Control', 'private, no-store')
   async invite(
     @CurrentUser() user: AccessTokenPayload,
     @Body() body: InviteEmployeeDto,

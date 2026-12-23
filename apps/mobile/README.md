@@ -1,78 +1,39 @@
 # Aureum Call Intelligence Mobile
 
-The employee-facing Flutter application for Aureum's call-tracking CRM.
+The employee-facing Flutter app for Aureum Call Intelligence. Use only on company-authorized, consented test devices. See [the pilot runbook](../../docs/android-transcription-pilot.md) for release gates and the setup checklist.
 
-## Current capabilities
+## Capabilities
 
-- Aureum dark premium design system
-- Login, disclosure and device enrolment journey
-- Dashboard, recent calls, call detail and after-call actions
-- Enterprise-only recorder companion setup/health entry points
-- Offline/sync status presentation
-- Native Android bridge for call-log access and device health
-- Metadata-first, Keystore-encrypted SQLite outbox with idempotent capture
-
-The recorder is a separately compiled private companion under `../recorder_companion`. Call tracking remains usable when the companion is unavailable.
+- Employee-specific one-time device pairing with the HTTPS API.
+- In-app disclosure and explicit consent before prospective call metadata capture; separate recording consent for eligible devices.
+- Call details, device and sync health, scoped encrypted offline outbox and idempotent authenticated upload.
+- Strict per-event server acknowledgements, retry and fail-closed recording association.
+- Memory-only account tokens; native device credentials protected by Android Keystore. Explicit sign-out pauses enrollment and sync.
 
 ## Distribution variants
 
-The public CRM defaults to recorder-disabled even if no Dart define is provided:
+Build verified debug APKs for QA, not release distribution:
 
-```powershell
-flutter build apk --flavor play --dart-define=ENTERPRISE_RECORDER=false
-```
+~~~powershell
+flutter build apk --debug --flavor play --dart-define=ENTERPRISE_RECORDER=false
+flutter build apk --debug --flavor enterprise --dart-define=ENTERPRISE_RECORDER=true
+~~~
 
-Only the privately distributed CRM exposes guided setup for the separately installed companion:
+The Play flavor is metadata-only. Call Log permission use requires the applicable Google Play policy approval; a successful APK build does not establish approval. The enterprise flavor is only for a company-managed, consented deployment. Two-sided cellular recording requires a supported privileged OEM/platform implementation and CAPTURE_AUDIO_OUTPUT; an ordinary sideloaded APK does not receive it. Unsupported handsets remain metadata-only. Accessibility-based capture and security bypasses are not supported. Recording requires a visible notification.
 
-```powershell
-flutter build apk --flavor enterprise --dart-define=ENTERPRISE_RECORDER=true
-```
+## Android bridge and delivery
 
-Release CI must enforce the matched flavor/define pair and inspect the final Play artifact for recorder, Wireless Debugging, ADB, or JemRec code.
+The com.aureum.calltracking/native method channel pairs and confirms the device in the current authenticated tenant/employee scope, requests disclosed permissions, reports sync/recording capability and pauses enrollment on sign-out.
 
-## Android bridge
-
-The `com.aureum.calltracking/native` method channel provides:
-
-- `getDeviceSnapshot`
-- `getRecentCalls`
-- `requestCallPermissions`
-- `openRecorderCompanion`
-- `openWirelessDebugging`
-
-After Android reports an ended call, `PhoneStateReceiver` schedules
-`MetadataCaptureJobService`. The job reads recent `CallLog` rows and inserts them
-into the app-private SQLite outbox using a unique SHA-256 idempotency key. This
-path does not depend on a recording existing.
-
-At first enrollment, capture deliberately backfills at most the latest 500 call
-rows. Later runs page forward from a persisted `CallLog._ID` high-water mark in
-200-row batches. The high-water mark advances only after the outbox transaction
-(with Keystore AES/GCM field-encrypted phone, name, and SIM values) commits; a
-crash can therefore replay a key but cannot silently skip it. A reset of the
-system call-log database is detected and re-enrolled.
-
-The current source intentionally stops before network delivery. API
-authentication, encrypted transport, retry/backoff, and server acknowledgements
-must be added against the CRM backend contract before production enrollment.
+After Android reports an ended call, PhoneStateReceiver schedules bounded discovery through MetadataCaptureJobService. Only calls that begin after consent are eligible. Capture and the encrypted SQLite outbox are isolated to the paired device scope. SyncWorker uses stable event IDs, HTTPS and the device credential. A recording is attached only when there is one unambiguous matching interval and consented audio; the worker retains it until the server explicitly acknowledges durable storage.
 
 ## Local Android setup
 
-Create `android/local.properties` locally (it is ignored by Git):
+Create android/local.properties locally (ignored by Git):
 
-```properties
+~~~properties
 sdk.dir=C:/path/to/Android/Sdk
 flutter.sdk=C:/path/to/flutter
-```
+~~~
 
-Both variants contain the metadata-first call-log bridge. The Play variant is
-eligible for submission only after the business/enterprise CRM Call Log
-permission declaration is approved; private enterprise distribution remains the
-fallback if approval is not granted.
-
-- `--flavor play`: canonical `com.aureum.calltracking` metadata-tracking app.
-  Recorder discovery, companion launch, and developer-settings navigation are
-  compiled as no-ops. A successful build is not Play-policy approval.
-- `--flavor enterprise`: private `com.aureum.calltracking.enterprise` company-
-  device build with metadata tracking and the separate recorder-companion bridge.
-
+Run flutter analyze, flutter test and both Gradle flavor unit-test tasks. The CI workflow also verifies merged Android manifests. A real consented handset pilot is required before recording/transcription is considered operational.

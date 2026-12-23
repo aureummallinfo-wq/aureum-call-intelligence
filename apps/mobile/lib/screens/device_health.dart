@@ -1,87 +1,74 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../brand/brand_config.dart';
 import '../platform/native_bridge.dart';
 import 'shared.dart';
 
 class DeviceHealthScreen extends StatelessWidget {
-  const DeviceHealthScreen({
-    required this.device,
-    required this.bridge,
-    super.key,
-  });
-
+  const DeviceHealthScreen({required this.device, super.key});
   final DeviceSnapshot device;
-  final NativeBridge bridge;
 
   @override
   Widget build(BuildContext context) {
+    final ready = device.enrolled && device.callLogPermission;
     return Scaffold(
       appBar: AppBar(title: const Text('Device health')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
           HealthBanner(
-            title: device.callLogPermission
-                ? 'Tracking ready'
-                : 'Tracking permission required',
-            message: device.callLogPermission
-                ? 'Completed-call reconciliation is available.'
-                : 'Allow call-log access to capture completed business calls.',
-            icon: device.callLogPermission
-                ? Icons.verified_rounded
-                : Icons.error_outline_rounded,
-            color: device.callLogPermission
-                ? AureumBrand.success
-                : AureumBrand.danger,
+            title: ready ? 'Tracking paired' : 'Tracking unavailable',
+            message: ready
+                ? 'New completed business-call metadata can be collected on this phone.'
+                : 'Pair this phone and grant call-log access before tracking.',
+            icon: ready ? Icons.verified_rounded : Icons.error_outline_rounded,
+            color: ready ? AureumBrand.success : AureumBrand.warning,
           ),
           const SizedBox(height: 14),
           _HealthCard(
+            title: 'Device pairing',
+            status: device.enrolled ? 'Paired' : 'Not verified',
+            detail:
+                'Only this account’s paired device can report its local calls.',
+            healthy: device.enrolled,
+          ),
+          _HealthCard(
             title: 'Call-log access',
-            status: device.callLogPermission ? 'Healthy' : 'Permission blocked',
-            detail: 'Android call log is the source of truth.',
-            healthy: device.callLogPermission,
+            status: device.callLogPermission ? 'Granted' : 'Permission blocked',
+            detail: 'Call metadata is collected prospectively from this dedicated business phone.',
+            healthy: ready,
           ),
           _HealthCard(
             title: 'Offline outbox',
             status: device.pendingEvents == 0
-                ? 'Up to date'
+                ? 'No queued events reported'
                 : '${device.pendingEvents} pending',
-            detail: 'Queued events are retried idempotently after connectivity returns.',
-            healthy: device.pendingEvents == 0,
-            warning: device.pendingEvents > 0,
+            detail: device.lastSyncAt == null
+                ? 'No server acknowledgement reported yet.'
+                : 'Last server acknowledgement: ${device.lastSyncAt!.toLocal()}.',
+            healthy:
+                device.enrolled &&
+                device.pendingEvents == 0 &&
+                device.lastSyncAt != null,
+            warning: true,
           ),
-          if (AureumBrand.enterpriseRecorderEnabled)
-            _HealthCard(
-              title: 'Recorder companion',
-              status: device.recorderHealthy
-                  ? 'Connected'
-                  : device.recorderInstalled
-                  ? 'Needs repair'
-                  : 'Not installed',
-              detail: 'Recording never blocks metadata capture.',
-              healthy: device.recorderHealthy,
-              warning: device.recorderInstalled && !device.recorderHealthy,
-            ),
+          _HealthCard(
+            title: 'Call audio',
+            status: device.recordingEnabled
+                ? 'Enabled for this phone'
+                : 'Metadata only',
+            detail: device.recordingEnabled
+                ? 'Actual audio capture depends on supported firmware and required participant consent.'
+                : 'Audio capture requires separate consent and a supported managed device. It is not enabled by call-log access.',
+            healthy: false,
+            warning: true,
+          ),
           _HealthCard(
             title: 'Operating system',
             status: device.androidVersion,
-            detail: AureumBrand.enterpriseRecorderEnabled
-                ? 'Recording certification belongs to the exact firmware build.'
-                : 'Call-log behavior is checked against this Android build.',
-            healthy: true,
+            detail: 'Recording support must be validated for the exact managed device and firmware.',
+            healthy: device.enrolled,
           ),
-          const SizedBox(height: 8),
-          if (AureumBrand.enterpriseRecorderEnabled)
-            FilledButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => RecorderSetupScreen(bridge: bridge),
-                ),
-              ),
-              icon: const Icon(Icons.graphic_eq_rounded),
-              label: const Text('Open recorder setup'),
-            ),
         ],
       ),
     );
@@ -161,133 +148,3 @@ class _HealthCard extends StatelessWidget {
     );
   }
 }
-
-class RecorderSetupScreen extends StatefulWidget {
-  const RecorderSetupScreen({required this.bridge, super.key});
-  final NativeBridge bridge;
-
-  @override
-  State<RecorderSetupScreen> createState() => _RecorderSetupScreenState();
-}
-
-class _RecorderSetupScreenState extends State<RecorderSetupScreen> {
-  int step = 0;
-  bool opening = false;
-
-  Future<void> openCompanion() async {
-    setState(() => opening = true);
-    final opened = await widget.bridge.openRecorderCompanion();
-    if (!mounted) return;
-    setState(() => opening = false);
-    if (!opened) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Aureum Recorder companion is not installed on this device.',
-          ),
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final item = _recorderSteps[step];
-    return Scaffold(
-      appBar: AppBar(title: const Text('Enterprise recorder setup')),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const HealthBanner(
-              title: 'Company-owned devices only',
-              message: 'The recorder uses Android debugging privileges and must be managed and certified.',
-              icon: Icons.business_rounded,
-              color: AureumBrand.warning,
-            ),
-            const SizedBox(height: 24),
-            Text(
-              'Step ${step + 1} of ${_recorderSteps.length}',
-              style: const TextStyle(
-                color: AureumBrand.gold,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Icon(item.icon, size: 62, color: AureumBrand.primaryBright),
-            const SizedBox(height: 18),
-            Text(
-              item.title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              item.body,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AureumBrand.textSecondary,
-                height: 1.5,
-              ),
-            ),
-            const Spacer(),
-            if (step == 1)
-              OutlinedButton.icon(
-                onPressed: widget.bridge.openWirelessDebugging,
-                icon: const Icon(Icons.settings_rounded),
-                label: const Text('Open Wireless Debugging'),
-              ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: opening
-                  ? null
-                  : () async {
-                      if (step == 2) await openCompanion();
-                      if (step < _recorderSteps.length - 1) {
-                        setState(() => step++);
-                      } else if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-              icon: opening
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.arrow_forward_rounded),
-              label: Text(
-                step == _recorderSteps.length - 1 ? 'Finish' : 'Continue',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-typedef _RecorderStep = ({IconData icon, String title, String body});
-
-const List<_RecorderStep> _recorderSteps = [
-  (
-    icon: Icons.phonelink_lock_outlined,
-    title: 'Confirm managed device',
-    body: 'Use only a company-owned Android 12+ phone. Review existing USB debugging authorisations and remove unknown computers.',
-  ),
-  (
-    icon: Icons.developer_mode_rounded,
-    title: 'Enable local pairing',
-    body: 'Enable Developer Options, USB Debugging and Wireless Debugging. Pairing occurs locally on this phone; no pairing code is uploaded.',
-  ),
-  (
-    icon: Icons.graphic_eq_rounded,
-    title: 'Open Aureum Recorder',
-    body: 'The private companion starts the shell-level recorder and reports its health back to the CRM experience.',
-  ),
-  (
-    icon: Icons.fact_check_outlined,
-    title: 'Complete a test call',
-    body: 'Verify that both voices are intelligible. A one-sided or silent result keeps the device uncertified and metadata-only.',
-  ),
-];

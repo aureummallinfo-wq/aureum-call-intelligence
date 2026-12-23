@@ -8,7 +8,12 @@ import android.content.Context
 object MetadataCaptureScheduler {
     private const val CAPTURE_JOB_ID = 0x415552 // "AUR"
 
+    fun cancel(context: Context) {
+        context.getSystemService(JobScheduler::class.java).cancel(CAPTURE_JOB_ID)
+    }
+
     fun schedule(context: Context): Boolean {
+        if (com.aureum.calltracking.sync.DeviceEnrollmentClient(context).session() == null) return false
         val scheduler = context.getSystemService(JobScheduler::class.java)
         val job = JobInfo.Builder(
             CAPTURE_JOB_ID,

@@ -26,6 +26,26 @@ globalThis.fetch = async (url, options) => {
 };
 setTokens('fixture-access', 'fixture-refresh', 'fixture-tenant');
 
+test('employee pairing requests are authenticated, scoped and never cached', async () => {
+  await api.createEnrollmentCode('employee-fixture');
+  const { url, options } = requests.at(-1);
+  assert.equal(url, '/v1/devices/enrollment-code');
+  assert.equal(options.method, 'POST');
+  assert.equal(options.cache, 'no-store');
+  assert.equal(options.headers.get('Authorization'), 'Bearer fixture-access');
+  assert.equal(options.headers.get('X-Tenant-Id'), 'fixture-tenant');
+  assert.deepEqual(JSON.parse(options.body), { employeeId: 'employee-fixture' });
+});
+
+test('device revocation targets one ID and retains the authenticated tenant', async () => {
+  await api.revokeDevice('device-fixture');
+  const { url, options } = requests.at(-1);
+  assert.equal(url, '/v1/devices/device-fixture');
+  assert.equal(options.method, 'DELETE');
+  assert.equal(options.headers.get('X-Tenant-Id'), 'fixture-tenant');
+  assert.equal(options.cache, 'no-store');
+});
+
 test('transcription search uses authenticated POST JSON, not URL keyword', async () => {
   const search = 'private synthetic search fixture';
   await api.listTranscriptions({ limit: 25, offset: 0, search, language: 'ur', minDurationSeconds: 181 });

@@ -57,15 +57,36 @@ export class DevicesService {
   }
 
   async completeEnrollment(
-    tenantId: string,
+    user: AccessTokenPayload,
+    tenantSlug: string,
     enrollmentCode: string,
     deviceInfo: DeviceInfo,
   ): Promise<EnrollmentResult> {
+    const tenantId = user.tenantId;
     const codeHash = createHash('sha256').update(enrollmentCode).digest();
     const deviceToken = randomBytes(48).toString('base64url');
     const credentialHash = createHash('sha256').update(deviceToken).digest();
 
-    return this.database.inTenantTransaction(tenantId, async (client) => {
+    return this.database.inScopedTransaction({tenantId,userId:user.sub}, async (client) => {
+      // The administrative assignment code and a current employee access JWT
+      // are both required. Never consume a valid code presented by a different
+      // user, even another owner/admin in the same tenant. Lock the selected
+      // device and live identity rows until enrollment commits.
+      const assigned = await client.query<{id:string}>(`
+        SELECT d.id FROM devices d
+        JOIN employees e ON e.tenant_id=d.tenant_id AND e.id=d.employee_id
+        JOIN memberships m ON m.tenant_id=e.tenant_id AND m.user_id=e.user_id
+        JOIN users u ON u.id=e.user_id
+        JOIN tenants t ON t.id=d.tenant_id
+        WHERE d.tenant_id=$1 AND t.slug=lower(trim($2)) AND t.status IN ('setup','trial','active')
+          AND d.enrollment_code_hash=$3 AND d.status='pending' AND d.created_at > now()-interval '30 minutes'
+          AND e.user_id=$4 AND e.status='active' AND u.status='active'
+          AND m.id=$5 AND m.role=$6 AND m.status='active'
+        FOR UPDATE OF d FOR SHARE OF e,m,u,t`,
+        [tenantId,tenantSlug,codeHash,user.sub,user.membershipId,user.role]);
+      if (assigned.rowCount !== 1) {
+        throw new UnauthorizedException({ code: 'INVALID_ENROLLMENT_CODE', message: 'Invalid or expired enrollment code.' });
+      }
       const result = await client.query<{ id: string }>(
         `update devices
          set status = 'healthy',
@@ -82,6 +103,7 @@ export class DevicesService {
              updated_at = now()
          where tenant_id = $1
            and enrollment_code_hash = $9
+           and id = $10
            and status = 'pending'
            and created_at > now() - interval '30 minutes'
          returning id`,
@@ -95,9 +117,10 @@ export class DevicesService {
           deviceInfo.appBuildNumber,
           deviceInfo.simCount,
           codeHash,
+          assigned.rows[0].id,
         ],
       );
-      if (result.rowCount === 0) {
+      if (result.rowCount !== 1) {
         throw new UnauthorizedException({ code: 'INVALID_ENROLLMENT_CODE', message: 'Invalid or expired enrollment code.' });
       }
 

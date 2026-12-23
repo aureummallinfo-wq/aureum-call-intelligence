@@ -38,17 +38,29 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
     fixtureTenants.push(tenant);
     const employees=await request(app.getHttpServer()).get('/v1/employees').set(auth(tenant)).expect(200);
     const code=await request(app.getHttpServer()).post('/v1/devices/enrollment-code').set(auth(tenant)).send({employeeId:employees.body.data[0].id}).expect(201);
-    const device=await request(app.getHttpServer()).post('/v1/devices/enroll').send({tenantSlug:tenant.slug,enrollmentCode:code.body.code,deviceModel:'QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1}).expect(200);
+    const device=await request(app.getHttpServer()).post('/v1/devices/enroll').set(auth(tenant)).send({tenantSlug:tenant.slug,enrollmentCode:code.body.code,deviceModel:'QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1}).expect(200);
     tenant.deviceId=device.body.deviceId;tenant.deviceToken=device.body.deviceToken;
     return tenant;
   }
-  async function call(tenant:TenantFixture,durationSeconds:number,result='connected',recorded=true,recordingBytes?:Buffer):Promise<string>{
+  async function call(tenant:TenantFixture,durationSeconds:number,result='connected',recorded=true,recordingBytes?:Buffer,retry=false):Promise<string>{
     const eventId=randomUUID(),endedAt=new Date(),occurredAt=new Date(endedAt.getTime()-durationSeconds*1000);
     const events={events:[{eventId,sourceCallId:'qa-'+eventId,occurredAt:occurredAt.toISOString(),endedAt:endedAt.toISOString(),durationSeconds,direction:'incoming',result,remoteNumberState:'present',remoteNumberE164:'+923001234567',hasRecording:recorded,simEvidence:{source:'phone_account',confidence:'high'}}]};
-    const upload=request(app.getHttpServer()).post('/v1/calls/batch').set('X-Tenant-Id',tenant.id).set('X-Device-Id',tenant.deviceId).set('X-Device-Token',tenant.deviceToken).set('Idempotency-Key',randomUUID()).attach('events',Buffer.from(JSON.stringify(events)),{filename:'events.json',contentType:'application/json'});
-    if(recorded)upload.attach('recording_'+eventId,recordingBytes??Buffer.from('synthetic-storage-fixture-'+eventId),{filename:'fixture.m4a',contentType:'audio/mp4'});
-    const response=await upload.expect(200);
-    return response.body.acknowledgements[0].callId;
+    const batchKey=randomUUID();
+    const bytes=recordingBytes??Buffer.from('synthetic-storage-fixture-'+eventId);
+    const upload=()=>{
+      const payload=request(app.getHttpServer()).post('/v1/calls/batch').set('X-Tenant-Id',tenant.id).set('X-Device-Id',tenant.deviceId).set('X-Device-Token',tenant.deviceToken).set('Idempotency-Key',batchKey).attach('events',Buffer.from(JSON.stringify(events)),{filename:'events.json',contentType:'application/json'});
+      if(recorded)payload.attach('recording_'+eventId,bytes,{filename:'fixture.m4a',contentType:'audio/mp4'});
+      return payload;
+    };
+    const response=await upload().expect(200);
+    const ack=response.body.acknowledgements[0];
+    expect(ack).toMatchObject({eventId,status:'accepted',recordingStored:recorded});
+    if(retry){
+      const replay=await upload().expect(200);
+      expect(replay.body.acknowledgements).toHaveLength(1);
+      expect(replay.body.acknowledgements[0]).toMatchObject({eventId,callId:ack.callId,status:'duplicate',recordingStored:recorded});
+    }
+    return ack.callId;
   }
 
   async function staff(owner:TenantFixture,role:'manager'|'agent'){
@@ -290,18 +302,37 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
     expect((await get(a,'/call/'+completed.callId+'/export?jobId='+completed.id).expect(200)).body.text).toBe('Synthetic QA transcript');
     await put(a,{automaticEnabled:true,acknowledgeAutomaticPilot:true}).expect(200);
     await core.reconcile(a.id); // No historical auto backfill.
-    const newlyRecorded=await call(a,181);
+    // A retry with the original event/idempotency ID and identical audio may
+    // repair an interrupted upload but must not produce duplicate jobs.
+    const newlyRecorded=await call(a,181,'connected',true,undefined,true);
+    const newlyShort=await call(a,179),newlyBoundary=await call(a,180);
+    const newlyMissed=await call(a,300,'missed'),newlyMissing=await call(a,300,'connected',false);
     const list=(await post(a,'/query',{}).expect(201)).body;
     expect(list.data.filter((j:any)=>j.callId===newlyRecorded)).toHaveLength(1);
-    expect(list.data.filter((j:any)=>j.callId===threshold180)).toHaveLength(0);
-    expect(list.data.filter((j:any)=>j.callId===missing)).toHaveLength(0);
+    for(const ineligible of [threshold179,threshold180,missing,newlyShort,newlyBoundary,newlyMissed,newlyMissing]){
+      expect(list.data.filter((j:any)=>j.callId===ineligible)).toHaveLength(0);
+    }
     expect(mockProvider.transcribe).not.toHaveBeenCalled();
 
     // Real employees in the same tenant: agent sees own calls, manager sees
     // only assigned teams; settings and export remain owner/admin-only.
     const agent=await staff(a,'agent'),manager=await staff(a,'manager');
     const enrollment=await request(app.getHttpServer()).post('/v1/devices/enrollment-code').set(auth(a)).send({employeeId:agent.employeeId}).expect(201);
-    const device=await request(app.getHttpServer()).post('/v1/devices/enroll').send({tenantSlug:a.slug,enrollmentCode:enrollment.body.code,deviceModel:'Agent QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1}).expect(200);
+    const enrollmentPayload={tenantSlug:a.slug,enrollmentCode:enrollment.body.code,deviceModel:'Agent QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1};
+    const enroll=()=>request(app.getHttpServer()).post('/v1/devices/enroll');
+    // Neither a leaked code nor a valid JWT belonging to an owner, another
+    // employee, or another tenant can consume the assigned employee's code.
+    await enroll().send(enrollmentPayload).expect(401);
+    await enroll().set(auth(a)).send(enrollmentPayload).expect(401);
+    await enroll().set(auth(manager.user)).send(enrollmentPayload).expect(401);
+    await enroll().set(auth(b)).send(enrollmentPayload).expect(401);
+    await enroll().set(auth(agent.user)).send({...enrollmentPayload,tenantSlug:b.slug}).expect(401);
+    await enroll().set(auth(agent.user)).set('X-Tenant-Id',b.id).send(enrollmentPayload).expect(403);
+    const redemption=await Promise.all([enroll().set(auth(agent.user)).send(enrollmentPayload),enroll().set(auth(agent.user)).send(enrollmentPayload)]);
+    expect(redemption.map(response=>response.status).sort()).toEqual([200,401]);
+    const device=redemption.find(response=>response.status===200)!;
+    expect(device.body).toMatchObject({tenantId:a.id});
+    await enroll().set(auth(agent.user)).send(enrollmentPayload).expect(401);
     agent.user.deviceId=device.body.deviceId;agent.user.deviceToken=device.body.deviceToken;
     const agentCall=await call(agent.user,181);
     expect((await post(agent.user,'/query',{}).expect(201)).body.data.map((j:any)=>j.callId)).toEqual([agentCall]);

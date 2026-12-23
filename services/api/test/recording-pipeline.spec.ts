@@ -46,6 +46,7 @@ describe('Recording Pipeline E2E', () => {
     // Actual two-step enrollment contract used by the Android app.
     const deviceRes = await request(app.getHttpServer())
       .post('/v1/devices/enroll')
+      .set('Authorization', `Bearer ${accessToken}`).set('X-Tenant-Id', tenantId)
       .send({
         tenantSlug: signupRes.body.tenant.slug,
         enrollmentCode: enrollment.body.code,
@@ -108,7 +109,7 @@ describe('Recording Pipeline E2E', () => {
 
       expect(res.body.received).toBe(1);
       expect(res.body.acknowledgements).toHaveLength(1);
-      expect(res.body.acknowledgements[0].status).toBe('accepted');
+      expect(res.body.acknowledgements[0]).toMatchObject({ eventId, status: 'accepted', recordingStored: true });
       callId = res.body.acknowledgements[0].callId;
     });
 
@@ -199,7 +200,7 @@ describe('Recording Pipeline E2E', () => {
         })
         .expect(200);
 
-      expect(res.body.acknowledgements[0].status).toBe('duplicate');
+      expect(res.body.acknowledgements[0]).toMatchObject({ eventId, status: 'duplicate', recordingStored: false });
       expect(res.body.acknowledgements[0].callId).toBe(callId);
     });
 
@@ -216,7 +217,7 @@ describe('Recording Pipeline E2E', () => {
         .attach('events', Buffer.from(JSON.stringify(payload)), { filename: 'events.json', contentType: 'application/json' })
         .attach(`recording_${eventId}`, bytes, { filename: 'recording.m4a', contentType: 'audio/mp4' });
       const replay = await upload(Buffer.from('fake-m4a-audio-data-for-testing-pipeline')).expect(200);
-      expect(replay.body.acknowledgements[0]).toMatchObject({ callId, status: 'duplicate' });
+      expect(replay.body.acknowledgements[0]).toMatchObject({ callId, status: 'duplicate', recordingStored: true });
       await upload(Buffer.from('different-test-recording')).expect(409);
       expect((await detail()).recordingId).toBe(original.recordingId);
     });

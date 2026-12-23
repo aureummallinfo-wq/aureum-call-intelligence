@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
@@ -13,25 +13,34 @@ class SyncStatusCard extends StatefulWidget {
 
 class _SyncStatusCardState extends State<SyncStatusCard> {
   bool _syncing = false;
-  DateTime? _lastSyncAt;
+  String? _syncFeedback;
 
   Future<void> _triggerSync() async {
-    setState(() => _syncing = true);
-    final ok = await widget.controller.bridge.triggerSync();
+    setState(() {
+      _syncing = true;
+      _syncFeedback = null;
+    });
+    final ok = await widget.controller.triggerSync();
     if (ok) {
-      _lastSyncAt = DateTime.now();
+      // Scheduling is not a server acknowledgement.
       await widget.controller.initialize();
     }
-    if (mounted) setState(() => _syncing = false);
+    if (mounted)
+      setState(() {
+        _syncing = false;
+        _syncFeedback = ok ? "Sync scheduled" : "Unable to schedule sync";
+      });
   }
 
   String _formatLastSync() {
-    if (_lastSyncAt == null) return 'Not synced yet';
-    final diff = DateTime.now().difference(_lastSyncAt!);
-    if (diff.inSeconds < 60) return 'Synced just now';
-    if (diff.inMinutes < 60) return 'Synced ${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return 'Synced ${diff.inHours}h ago';
-    return 'Synced ${diff.inDays}d ago';
+    final lastSyncAt = widget.controller.device.lastSyncAt;
+    if (lastSyncAt == null) return 'No server acknowledgement yet';
+    final diff = DateTime.now().difference(lastSyncAt);
+    if (diff.inSeconds < 60) return 'Last acknowledgement just now';
+    if (diff.inMinutes < 60)
+      return 'Last acknowledgement ${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return 'Last acknowledgement ${diff.inHours}h ago';
+    return 'Last acknowledgement ${diff.inDays}d ago';
   }
 
   @override
@@ -39,7 +48,9 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
     final pending = widget.controller.device.pendingEvents;
     final hasPending = pending > 0;
 
-    final accent = hasPending ? const Color(0xFFF59E0B) : AureumBrand.primaryBright;
+    final accent = hasPending
+        ? const Color(0xFFF59E0B)
+        : AureumBrand.primaryBright;
     final bgColor = hasPending
         ? const Color(0xFFF59E0B).withValues(alpha: 0.08)
         : AureumBrand.primaryBright.withValues(alpha: 0.05);
@@ -62,7 +73,9 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(
-              hasPending ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined,
+              hasPending
+                  ? Icons.cloud_upload_outlined
+                  : Icons.cloud_done_outlined,
               color: accent,
               size: 22,
             ),
@@ -74,7 +87,9 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  hasPending ? '$pending call${pending == 1 ? '' : 's'} pending sync' : 'All calls synced',
+                  hasPending
+                      ? '$pending call${pending == 1 ? '' : 's'} pending sync'
+                      : 'No queued calls reported',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
@@ -83,7 +98,9 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  _formatLastSync(),
+                  _syncFeedback == null
+                      ? _formatLastSync()
+                      : "$_syncFeedback · ${_formatLastSync()}",
                   style: TextStyle(
                     fontSize: 12,
                     color: Colors.white.withValues(alpha: 0.6),
@@ -92,25 +109,36 @@ class _SyncStatusCardState extends State<SyncStatusCard> {
               ],
             ),
           ),
-          if (hasPending || true)
+          if (widget.controller.device.enrolled)
             TextButton.icon(
               onPressed: _syncing ? null : _triggerSync,
               style: TextButton.styleFrom(
                 foregroundColor: accent,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 backgroundColor: accent.withValues(alpha: 0.1),
               ),
               icon: _syncing
                   ? SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: accent,
+                      ),
                     )
                   : Icon(Icons.refresh_rounded, size: 18, color: accent),
               label: Text(
                 _syncing ? 'Syncing...' : 'Sync now',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
         ],

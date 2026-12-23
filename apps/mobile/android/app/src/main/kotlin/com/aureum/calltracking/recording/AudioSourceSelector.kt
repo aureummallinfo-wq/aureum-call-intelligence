@@ -24,9 +24,9 @@ object AudioSourceSelector {
             )
         }
         return SelectedSource(
-            audioSource = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            audioSource = -1,
             tier = Tier.STANDARD,
-            label = "VOICE_RECOGNITION (mic + earpiece leak)",
+            label = "Recording not supported on this device",
         )
     }
 

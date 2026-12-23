@@ -3,9 +3,9 @@ package com.aureum.calltracking
 import android.content.Context
 
 /** Durable discovery cursor; it advances only after the matching outbox transaction commits. */
-class CallCaptureCursorStore(context: Context) {
+class CallCaptureCursorStore(context: Context, deviceId: String) {
     private val preferences = context.applicationContext.getSharedPreferences(
-        PREFERENCES_NAME,
+        "${PREFERENCES_NAME}_$deviceId",
         Context.MODE_PRIVATE,
     )
 

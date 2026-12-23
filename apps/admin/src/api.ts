@@ -171,7 +171,7 @@ export const api = {
   },
 
   createEmployee: (data: any) =>
-    request<any>('/employees/invite', { method: 'POST', body: JSON.stringify(data) }),
+    request<any>('/employees/invite', { method: 'POST', body: JSON.stringify(data), cache: 'no-store' }),
 
   updateEmployee: (id: string, data: any) =>
     request<any>(`/employees/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
@@ -184,6 +184,15 @@ export const api = {
 
   getDevices: (limit = 50, offset = 0) =>
     request<any>(`/devices?limit=${limit}&offset=${offset}`),
+
+  createEnrollmentCode: (employeeId: string) =>
+    request<{ code: string; expiresAt: string }>('/devices/enrollment-code', {
+      method: 'POST', body: JSON.stringify({ employeeId }), cache: 'no-store',
+    }),
+
+  revokeDevice: (deviceId: string) => request<{ deviceId: string; status: string }>(`/devices/${encodeURIComponent(deviceId)}`, {
+    method: 'DELETE', cache: 'no-store',
+  }),
 
   getWebhooks: () =>
     request<any>('/webhooks'),

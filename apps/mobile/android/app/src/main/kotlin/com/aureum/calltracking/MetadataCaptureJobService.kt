@@ -3,6 +3,9 @@ package com.aureum.calltracking
 import android.app.job.JobParameters
 import android.app.job.JobService
 import android.content.pm.PackageManager
+import com.aureum.calltracking.sync.DeviceEnrollmentClient
+import com.aureum.calltracking.sync.SyncContract
+import com.aureum.calltracking.sync.SyncJobService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -17,16 +20,22 @@ class MetadataCaptureJobService : JobService() {
             return false
         }
 
+        if (DeviceEnrollmentClient(this).session() == null) return false
         running = executor.submit {
             val shouldReschedule = runCatching { captureDiscoveredRows() }.getOrElse { true }
-            jobFinished(params, shouldReschedule)
+            SyncJobService.scheduleImmediate(applicationContext)
+            jobFinished(params, shouldReschedule && DeviceEnrollmentClient(this).session() != null)
         }
         return true
     }
 
     /** Returns true when a bounded job run left additional rows for the next run. */
     private fun captureDiscoveredRows(): Boolean {
-        val cursorStore = CallCaptureCursorStore(this)
+        val client = DeviceEnrollmentClient(this)
+        val session = client.session() ?: return false
+        val cursorStore = CallCaptureCursorStore(this, session.deviceId)
+        fun eligible(call: CallMetadata) = call.startedAtMillis >= session.consentAt &&
+            call.durationSeconds in 0L..86400L && SyncContract.isCallTypeSupported(call.type)
         var highWater = cursorStore.lastDurableCallLogId()
         val providerHighWater = CallLogReader.highestCallLogId(this)
 
@@ -36,13 +45,14 @@ class MetadataCaptureJobService : JobService() {
             highWater = 0L
         }
 
-        CallOutboxStore(this).use { store ->
+        CallOutboxStore(this, session.deviceId).use { store ->
             if (highWater == 0L) {
-                // Enrollment backfills only the most recent bounded set by policy. Sorting
+                // Only post-consent calls are eligible, even on initial capture. Sorting
                 // ascending makes the cursor update deterministic after one DB transaction.
                 val initial = CallLogReader.read(this, INITIAL_BACKFILL_LIMIT)
                     .sortedBy(CallMetadata::callLogId)
-                store.enqueueAll(initial)
+                if (!client.isCurrent(session) || Thread.currentThread().isInterrupted) return false
+                store.enqueueAll(initial.filter(::eligible))
                 initial.lastOrNull()?.callLogId?.let { durableId ->
                     check(cursorStore.advanceAfterDurableInsert(durableId)) {
                         "Could not persist the call-log discovery cursor"
@@ -58,7 +68,8 @@ class MetadataCaptureJobService : JobService() {
 
                 // enqueueAll commits (or throws) before this cursor can advance. A crash
                 // between the two operations only replays keys, which UNIQUE safely ignores.
-                store.enqueueAll(page)
+                if (!client.isCurrent(session) || Thread.currentThread().isInterrupted) return false
+                store.enqueueAll(page.filter(::eligible))
                 val durableId = page.last().callLogId
                 check(cursorStore.advanceAfterDurableInsert(durableId)) {
                     "Could not persist the call-log discovery cursor"
@@ -85,7 +96,7 @@ class MetadataCaptureJobService : JobService() {
     }
 
     companion object {
-        /** Deliberate enrollment policy: import at most the latest 500 device calls. */
+        /** Bounded first discovery; pre-enrollment history is never enqueued. */
         private const val INITIAL_BACKFILL_LIMIT = 500
         private const val PAGE_SIZE = 200
         private const val MAX_PAGES_PER_JOB = 10

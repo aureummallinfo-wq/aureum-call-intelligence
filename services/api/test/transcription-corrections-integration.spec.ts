@@ -26,7 +26,7 @@ describe('Manual transcript correction integration (isolated DB only)', () => {
     fixtureTenants.push(tenant);
     const employees=await request(app.getHttpServer()).get('/v1/employees').set(auth(tenant)).expect(200);
     const code=await request(app.getHttpServer()).post('/v1/devices/enrollment-code').set(auth(tenant)).send({employeeId:employees.body.data[0].id}).expect(201);
-    const device=await request(app.getHttpServer()).post('/v1/devices/enroll').send({tenantSlug:tenant.slug,enrollmentCode:code.body.code,deviceModel:'QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1}).expect(200);
+    const device=await request(app.getHttpServer()).post('/v1/devices/enroll').set(auth(tenant)).send({tenantSlug:tenant.slug,enrollmentCode:code.body.code,deviceModel:'QA',manufacturer:'QA',androidVersion:'14',appVersion:'1.0.0',appBuildNumber:1,simCount:1}).expect(200);
     tenant.deviceId=device.body.deviceId;tenant.deviceToken=device.body.deviceToken;
     return tenant;
   }

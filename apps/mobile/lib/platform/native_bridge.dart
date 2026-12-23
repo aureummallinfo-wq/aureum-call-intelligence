@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../models/call_record.dart';
@@ -13,6 +12,10 @@ class DeviceSnapshot {
     this.recordingTier = 'UNKNOWN',
     this.accessibilityEnabled = false,
     this.micPermission = false,
+    this.enrolled = false,
+    this.deviceId,
+    this.recordingEnabled = false,
+    this.lastSyncAt,
   });
 
   final bool callLogPermission;
@@ -23,17 +26,10 @@ class DeviceSnapshot {
   final String recordingTier;
   final bool accessibilityEnabled;
   final bool micPermission;
-
-  factory DeviceSnapshot.demo() => const DeviceSnapshot(
-    callLogPermission: true,
-    recorderInstalled: true,
-    recorderHealthy: true,
-    androidVersion: 'Android device',
-    pendingEvents: 1,
-    recordingTier: 'ENTERPRISE',
-    accessibilityEnabled: true,
-    micPermission: true,
-  );
+  final bool enrolled;
+  final String? deviceId;
+  final bool recordingEnabled;
+  final DateTime? lastSyncAt;
 
   factory DeviceSnapshot.unavailable() => const DeviceSnapshot(
     callLogPermission: false,
@@ -52,7 +48,35 @@ class DeviceSnapshot {
     recordingTier: map['recordingTier']?.toString() ?? 'UNKNOWN',
     accessibilityEnabled: map['accessibilityEnabled'] == true,
     micPermission: map['micPermission'] == true,
+    enrolled: map['enrolled'] == true,
+    deviceId: map['deviceId']?.toString(),
+    recordingEnabled: map['recordingEnabled'] == true,
+    lastSyncAt: map['lastSyncAt'] is num
+        ? DateTime.fromMillisecondsSinceEpoch(
+            (map['lastSyncAt'] as num).toInt(),
+          )
+        : DateTime.tryParse(map['lastSyncAt']?.toString() ?? ''),
   );
+}
+
+class DeviceEnrollmentResult {
+  const DeviceEnrollmentResult.failed([
+    this.error = 'Device pairing failed. Try again with a valid code.',
+  ]) : enrolled = false,
+       deviceId = null,
+       recordingEnabled = false;
+
+  const DeviceEnrollmentResult.success({
+    required String deviceId,
+    required this.recordingEnabled,
+  }) : enrolled = true,
+       error = null,
+       deviceId = deviceId;
+
+  final bool enrolled;
+  final String? deviceId;
+  final bool recordingEnabled;
+  final String? error;
 }
 
 class RecordingCapability {
@@ -72,7 +96,9 @@ class RecordingCapability {
   final int storageSizeBytes;
   final int pendingUploads;
 
-  bool get isReady => micPermission && (tier == 'ENTERPRISE' || accessibilityEnabled);
+  // Permission or companion installation is not proof of certified recording.
+  // Never treat Accessibility access as authorisation for audio capture.
+  bool get isReady => micPermission && tier == 'ENTERPRISE';
 
   factory RecordingCapability.fromMap(Map<Object?, Object?> map) =>
       RecordingCapability(
@@ -90,31 +116,48 @@ class NativeBridge {
 
   static const _channel = MethodChannel('com.aureum.calltracking/native');
 
-  Future<DeviceSnapshot> deviceSnapshot() async {
+  static Map<String, String> _scope(String expectedTenantId, String userId) => {
+    'expectedTenantId': expectedTenantId,
+    'userId': userId,
+  };
+
+  Future<DeviceSnapshot> deviceSnapshot({
+    required String expectedTenantId,
+    required String userId,
+  }) async {
     try {
       final map = await _channel.invokeMapMethod<Object?, Object?>(
         'getDeviceSnapshot',
+        _scope(expectedTenantId, userId),
       );
-      return map == null ? _fallbackSnapshot() : DeviceSnapshot.fromMap(map);
+      return map == null
+          ? DeviceSnapshot.unavailable()
+          : DeviceSnapshot.fromMap(map);
     } on MissingPluginException {
-      return _fallbackSnapshot();
+      return DeviceSnapshot.unavailable();
     } on PlatformException {
-      return _fallbackSnapshot();
+      return DeviceSnapshot.unavailable();
     }
   }
 
-  Future<List<CallRecord>> recentCalls() async {
+  Future<List<CallRecord>> recentCalls({
+    required String expectedTenantId,
+    required String userId,
+  }) async {
     try {
-      final rows = await _channel.invokeListMethod<Object?>('getRecentCalls');
+      final rows = await _channel.invokeListMethod<Object?>(
+        'getRecentCalls',
+        _scope(expectedTenantId, userId),
+      );
       final calls = (rows ?? const [])
           .whereType<Map<Object?, Object?>>()
           .map(CallRecord.fromMap)
           .toList();
       return calls;
     } on MissingPluginException {
-      return _fallbackCalls();
+      return const [];
     } on PlatformException {
-      return _fallbackCalls();
+      return const [];
     }
   }
 
@@ -129,31 +172,14 @@ class NativeBridge {
     }
   }
 
-  Future<bool> openRecorderCompanion() async {
-    try {
-      return await _channel.invokeMethod<bool>('openRecorderCompanion') ??
-          false;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
-
-  Future<void> openWirelessDebugging() async {
-    try {
-      await _channel.invokeMethod<void>('openWirelessDebugging');
-    } on MissingPluginException {
-      return;
-    } on PlatformException {
-      return;
-    }
-  }
-
-  Future<Map<String, dynamic>?> enrollDevice({
+  Future<DeviceEnrollmentResult> enrollDevice({
     required String baseUrl,
     required String tenantSlug,
     required String enrollmentCode,
+    required String accessToken,
+    required String expectedTenantId,
+    required String userId,
+    required bool allowRecording,
   }) async {
     try {
       final result = await _channel.invokeMapMethod<String, dynamic>(
@@ -162,19 +188,45 @@ class NativeBridge {
           'baseUrl': baseUrl,
           'tenantSlug': tenantSlug,
           'enrollmentCode': enrollmentCode,
+          'accessToken': accessToken,
+          ..._scope(expectedTenantId, userId),
+          'allowRecording': allowRecording,
         },
       );
-      return result;
+      final id = result?['deviceId'];
+      if (result?['enrolled'] == true && id is String && id.isNotEmpty) {
+        return DeviceEnrollmentResult.success(
+          deviceId: id,
+          recordingEnabled:
+              allowRecording && result?['recordingEnabled'] == true,
+        );
+      }
+      // Native/provider error bodies can contain identifiers or credentials.
+      // Do not surface or log them verbatim.
+      return const DeviceEnrollmentResult.failed(
+        'Pairing failed. Confirm the code belongs to this account and has not expired.',
+      );
     } on MissingPluginException {
-      return null;
-    } on PlatformException catch (e) {
-      return {'error': e.message};
+      return const DeviceEnrollmentResult.failed(
+        'Android device pairing is not available on this build.',
+      );
+    } on PlatformException {
+      return const DeviceEnrollmentResult.failed(
+        'Device pairing failed. Check the network and permissions.',
+      );
     }
   }
 
-  Future<bool> triggerSync() async {
+  Future<bool> triggerSync({
+    required String expectedTenantId,
+    required String userId,
+  }) async {
     try {
-      return await _channel.invokeMethod<bool>('triggerSync') ?? false;
+      return await _channel.invokeMethod<bool>(
+            'triggerSync',
+            _scope(expectedTenantId, userId),
+          ) ??
+          false;
     } on MissingPluginException {
       return false;
     } on PlatformException {
@@ -182,20 +234,43 @@ class NativeBridge {
     }
   }
 
-  Future<bool> isEnrolled() async {
+  Future<bool> isEnrolled({
+    required String expectedTenantId,
+    required String userId,
+  }) async {
     try {
-      return await _channel.invokeMethod<bool>('isEnrolled') ?? false;
+      return await _channel.invokeMethod<bool>(
+            'isEnrolled',
+            _scope(expectedTenantId, userId),
+          ) ??
+          false;
     } on MissingPluginException {
-      return kDebugMode;
+      return false;
     } on PlatformException {
       return false;
     }
   }
 
-  Future<RecordingCapability?> getRecordingCapability() async {
+  Future<bool> pauseEnrollment() async {
+    try {
+      return await _channel.invokeMethod<bool>('pauseEnrollment') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<RecordingCapability?> getRecordingCapability({
+    String? expectedTenantId,
+    String? userId,
+  }) async {
     try {
       final map = await _channel.invokeMapMethod<Object?, Object?>(
         'getRecordingCapability',
+        expectedTenantId != null && userId != null
+            ? _scope(expectedTenantId, userId)
+            : null,
       );
       return map == null ? null : RecordingCapability.fromMap(map);
     } on MissingPluginException {
@@ -205,12 +280,16 @@ class NativeBridge {
     }
   }
 
-  Future<String?> getRecordingFilePath(int callLogId) async {
+  Future<String?> getRecordingFilePath(
+    int callLogId, {
+    required String expectedTenantId,
+    required String userId,
+  }) async {
     try {
-      return await _channel.invokeMethod<String>(
-        'getRecordingFilePath',
-        {'callLogId': callLogId},
-      );
+      return await _channel.invokeMethod<String>('getRecordingFilePath', {
+        'callLogId': callLogId,
+        ..._scope(expectedTenantId, userId),
+      });
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -228,20 +307,4 @@ class NativeBridge {
       return false;
     }
   }
-
-  Future<bool> isAccessibilityEnabled() async {
-    try {
-      return await _channel.invokeMethod<bool>('isAccessibilityEnabled') ??
-          false;
-    } on MissingPluginException {
-      return false;
-    } on PlatformException {
-      return false;
-    }
-  }
-
-  DeviceSnapshot _fallbackSnapshot() =>
-      kDebugMode ? DeviceSnapshot.demo() : DeviceSnapshot.unavailable();
-
-  List<CallRecord> _fallbackCalls() => kDebugMode ? demoCalls() : const [];
 }

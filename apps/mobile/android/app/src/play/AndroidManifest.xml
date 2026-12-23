@@ -14,6 +14,6 @@
 
     <application>
         <service android:name=".recording.CallRecorderService" tools:node="remove" />
-        <service android:name=".recording.RecorderAccessibilityService" tools:node="remove" />
+
     </application>
 </manifest>

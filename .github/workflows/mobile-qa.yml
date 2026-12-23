@@ -108,5 +108,14 @@ jobs:
           test -s "$apk"
           "$APK_ANALYZER" manifest print "$apk" > "$RUNNER_TEMP/enterprise-manifest.xml"
           grep -F 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/enterprise-manifest.xml"
+          grep -F 'android.permission.CAPTURE_AUDIO_OUTPUT' "$RUNNER_TEMP/enterprise-manifest.xml"
+          grep -F 'android.permission.FOREGROUND_SERVICE_MICROPHONE' "$RUNNER_TEMP/enterprise-manifest.xml"
           grep -F 'CallRecorderService' "$RUNNER_TEMP/enterprise-manifest.xml"
-          grep -F 'RecorderAccessibilityService' "$RUNNER_TEMP/enterprise-manifest.xml"
+          if grep -E 'RecorderAccessibilityService|android\.permission\.BIND_ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/enterprise-manifest.xml"; then
+            echo 'Unexpected accessibility recording path in Enterprise APK' >&2
+            exit 1
+          fi
+      - name: Run native pairing and recording contract tests
+        if: ${{ !cancelled() && steps.android_sdk.outcome == 'success' }}
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:testPlayDebugUnitTest :app:testEnterpriseDebugUnitTest --no-daemon

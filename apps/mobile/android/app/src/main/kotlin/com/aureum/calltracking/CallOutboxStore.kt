@@ -9,9 +9,9 @@ import android.database.sqlite.SQLiteOpenHelper
  * App-private metadata outbox. It is deliberately independent of the optional
  * recorder companion so a failed or unsupported recording never loses the call event.
  */
-class CallOutboxStore(context: Context) : SQLiteOpenHelper(
+class CallOutboxStore(context: Context, deviceId: String? = null) : SQLiteOpenHelper(
     context.applicationContext,
-    DATABASE_NAME,
+    if (deviceId == null) DATABASE_NAME else "call_metadata_outbox_${deviceId}.db",
     null,
     DATABASE_VERSION,
 ) {

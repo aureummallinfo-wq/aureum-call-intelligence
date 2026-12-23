@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
@@ -18,7 +18,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? error;
 
   bool autoSync = true;
-  bool recordingEnabled = true;
+  bool recordingEnabled = false;
   String retentionDays = '90';
   String webhookUrl = '';
 
@@ -34,7 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         settings = s;
         autoSync = s['autoSync'] ?? true;
-        recordingEnabled = s['recordingEnabled'] ?? true;
+        recordingEnabled = s['recordingEnabled'] == true;
         retentionDays = (s['retentionDays'] ?? 90).toString();
         webhookUrl = s['defaultWebhookUrl'] ?? '';
         loading = false;
@@ -89,21 +89,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Text(error!, style: const TextStyle(color: AureumBrand.danger)),
                 ),
 
-              const _SectionHeader(title: 'Sync & Recording'),
+              const _SectionHeader(title: 'Workspace sync & recording policy'),
               GlassCard(
                 padding: EdgeInsets.zero,
                 child: Column(children: [
                   SwitchListTile(
                     title: const Text('Auto-sync calls', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Automatically upload call logs when connected', style: TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
+                    subtitle: const Text('Workspace policy. Device sync requires an active pairing.', style: TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
                     value: autoSync,
                     onChanged: (v) => setState(() => autoSync = v),
                     activeThumbColor: AureumBrand.primaryBright,
                   ),
                   Divider(height: 1, color: AureumBrand.border.withValues(alpha: .3)),
                   SwitchListTile(
-                    title: const Text('Call recording', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                    subtitle: const Text('Record business calls on certified devices', style: TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
+                    title: const Text('Workspace recording policy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('This cannot enable recording on a phone. This phone: ${widget.controller.device.recordingEnabled ? 'audio consent enabled' : 'metadata only'}. To change device consent, sign out and pair again.', style: const TextStyle(fontSize: 12, color: AureumBrand.textSecondary)),
                     value: recordingEnabled,
                     onChanged: (v) => setState(() => recordingEnabled = v),
                     activeThumbColor: AureumBrand.primaryBright,

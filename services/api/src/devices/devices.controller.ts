@@ -1,10 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
-import { CurrentUser, Public, Roles } from '../auth/auth.guard';
+import { CurrentUser, Roles } from '../auth/auth.guard';
 import { AccessTokenPayload } from '../auth/jwt.service';
-import { DatabaseService } from '../database/database.service';
 import { DevicesService } from './devices.service';
 
 class GenerateCodeDto {
@@ -58,11 +56,11 @@ class HeartbeatDto {
 export class DevicesController {
   constructor(
     private readonly devices: DevicesService,
-    private readonly database: DatabaseService,
   ) {}
 
   @Post('enrollment-code')
   @Roles('owner', 'admin')
+  @Header('Cache-Control', 'private, no-store')
   async generateCode(
     @CurrentUser() user: AccessTokenPayload,
     @Body() body: GenerateCodeDto,
@@ -71,17 +69,13 @@ export class DevicesController {
   }
 
   @Post('enroll')
-  @Public()
   @HttpCode(200)
-  async completeEnrollment(@Body() body: CompleteEnrollmentDto) {
-    const tenantResult = await this.database.query(
-      `select id from public.enrollment_tenant($1, $2)`,
-      [body.tenantSlug, createHash('sha256').update(body.enrollmentCode).digest()],
-    );
-    if (tenantResult.rowCount === 0) {
-      throw new UnauthorizedException({ code: 'INVALID_ENROLLMENT_CODE', message: 'Invalid or expired enrollment code.' });
-    }
-    return this.devices.completeEnrollment(tenantResult.rows[0].id, body.enrollmentCode, {
+  @Header('Cache-Control', 'private, no-store')
+  async completeEnrollment(
+    @CurrentUser() user: AccessTokenPayload,
+    @Body() body: CompleteEnrollmentDto,
+  ) {
+    return this.devices.completeEnrollment(user, body.tenantSlug, body.enrollmentCode, {
       deviceModel: body.deviceModel,
       manufacturer: body.manufacturer,
       androidVersion: body.androidVersion,

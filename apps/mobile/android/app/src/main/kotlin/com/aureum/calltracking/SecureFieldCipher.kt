@@ -36,9 +36,9 @@ class SecureFieldCipher {
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(): SecretKey = synchronized(KEY_LOCK) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val specification = KeyGenParameterSpec.Builder(
@@ -52,10 +52,11 @@ class SecureFieldCipher {
             .setUserAuthenticationRequired(false)
             .build()
         generator.init(specification)
-        return generator.generateKey()
+        generator.generateKey()
     }
 
     companion object {
+        private val KEY_LOCK = Any()
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "aureum_call_outbox_aes_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

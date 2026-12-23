@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
@@ -116,13 +116,13 @@ class DashboardScreen extends StatelessWidget {
                 const SizedBox(height: 14),
               ],
               HealthBanner(
-                title: controller.device.callLogPermission ? 'Call tracking active' : 'Device needs setup',
-                message: controller.device.callLogPermission
-                    ? 'All systems healthy'
-                    : 'Call-log permission required',
-                icon: controller.device.callLogPermission ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
-                color: controller.device.callLogPermission ? AureumBrand.success : AureumBrand.warning,
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeviceHealthScreen(device: controller.device, bridge: controller.bridge))),
+                title: (controller.device.enrolled && controller.device.callLogPermission) ? 'Call tracking active' : 'Device needs setup',
+                message: controller.device.enrolled && controller.device.callLogPermission
+                    ? controller.device.recordingEnabled ? 'Metadata and consented audio where supported' : 'New business call metadata only'
+                    : 'Pairing and call-log permission required',
+                icon: (controller.device.enrolled && controller.device.callLogPermission) ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
+                color: (controller.device.enrolled && controller.device.callLogPermission) ? AureumBrand.success : AureumBrand.warning,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeviceHealthScreen(device: controller.device))),
               ),
               const SizedBox(height: 12),
               SyncStatusCard(controller: controller),
@@ -467,7 +467,7 @@ class MoreScreen extends StatelessWidget {
         ])),
         const SizedBox(height: 16),
         GlassCard(padding: EdgeInsets.zero, child: Column(children: [
-          _MenuTile(icon: Icons.health_and_safety_outlined, title: 'Device health', subtitle: 'Permissions, sync and system status', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeviceHealthScreen(device: controller.device, bridge: controller.bridge)))),
+          _MenuTile(icon: Icons.health_and_safety_outlined, title: 'Device health', subtitle: 'Permissions, sync and system status', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeviceHealthScreen(device: controller.device)))),
           if (isManager) ...[
             Divider(height: 1, color: AureumBrand.border.withValues(alpha: .3)),
             _MenuTile(icon: Icons.people_outline_rounded, title: 'Team management', subtitle: 'Teams, agents and device fleet', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => TeamManagementScreen(controller: controller)))),
@@ -480,8 +480,13 @@ class MoreScreen extends StatelessWidget {
           const _MenuTile(icon: Icons.description_outlined, title: 'Open-source licences', subtitle: 'Licences and legal notices'),
         ])),
         const SizedBox(height: 20),
+        if (controller.errorMessage != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(controller.errorMessage!, style: const TextStyle(color: AureumBrand.warning)),
+          ),
         OutlinedButton.icon(
-          onPressed: controller.signOut,
+          onPressed: controller.loading ? null : controller.signOut,
           icon: const Icon(Icons.logout_rounded),
           label: const Text('Sign out'),
           style: OutlinedButton.styleFrom(foregroundColor: AureumBrand.danger, side: BorderSide(color: AureumBrand.danger.withValues(alpha: .3))),

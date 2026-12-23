@@ -95,6 +95,8 @@ export class CallsController {
     }
 
     this.validateHeaders(tenantId, deviceId, deviceToken, batchKey, correlationId);
+    const events = this.validateEvents(body).events;
+    this.validateRecordingClaims(events, new Map());
 
     return this.calls.ingestBatch({
       tenantId: tenantId!,
@@ -102,7 +104,7 @@ export class CallsController {
       deviceToken: deviceToken!,
       batchKey: batchKey!,
       correlationId: correlationId || randomUUID(),
-      events: this.validateEvents(body).events,
+      events,
     });
   }
 
@@ -139,8 +141,12 @@ export class CallsController {
     const files = (req as any).files as Express.Multer.File[] | undefined;
 
     // Parse events JSON
-    const eventsFile = files?.find((f) => f.fieldname === 'events');
-    const eventsJson = eventsFile?.buffer.toString('utf-8') ?? (req as any).body?.events;
+    const eventsFiles = files?.filter((f) => f.fieldname === 'events') ?? [];
+    const eventsField = (req as any).body?.events;
+    if (eventsFiles.length > 1 || (eventsFiles.length && eventsField !== undefined)) {
+      throw new BadRequestException({ code: 'INVALID_EVENTS_JSON', message: 'Provide exactly one events part.' });
+    }
+    const eventsJson = eventsFiles[0]?.buffer.toString('utf-8') ?? eventsField;
     if (typeof eventsJson !== 'string') {
       throw new BadRequestException({
         code: 'MISSING_EVENTS',
@@ -163,12 +169,18 @@ export class CallsController {
     // Extract recording buffers
     const recordings = new Map<string, Buffer>();
     if (files) {
+      const eventFields = new Set(body.events.map(event => 'recording_' + event.eventId));
       for (const file of files) {
-        if (body.events.some(event => file.fieldname === 'recording_' + event.eventId) && file.buffer) {
-          recordings.set(file.fieldname, file.buffer);
+        if (file.fieldname === 'events') continue;
+        if (!eventFields.has(file.fieldname) || recordings.has(file.fieldname) || !file.buffer?.length ||
+            file.mimetype !== 'audio/mp4') {
+          throw new BadRequestException({ code: 'INVALID_RECORDING_ATTACHMENT',
+            message: 'Each recording must be a nonempty audio/mp4 file matching exactly one event ID.' });
         }
+        recordings.set(file.fieldname, file.buffer);
       }
     }
+    this.validateRecordingClaims(body.events, recordings);
 
     return this.calls.ingestBatch({
       tenantId: tenantId!,
@@ -188,7 +200,20 @@ export class CallsController {
     const body = plainToInstance(BatchCallIngestionDto, parsed);
     const errors = validateSync(body, { whitelist: true, forbidNonWhitelisted: true });
     if (errors.length) throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Invalid call event data.' });
+    if (new Set(body.events.map(event => event.eventId.toLowerCase())).size !== body.events.length) {
+      throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'Duplicate event IDs in a batch.' });
+    }
     return body;
+  }
+
+  private validateRecordingClaims(events: BatchCallIngestionDto['events'], recordings: Map<string, Buffer>): void {
+    for (const event of events) {
+      const attached = recordings.has('recording_' + event.eventId);
+      if ((event.hasRecording === true && !attached) || (event.hasRecording === false && attached)) {
+        throw new BadRequestException({ code: 'INVALID_RECORDING_ATTACHMENT',
+          message: 'hasRecording must match the actual recording attachment.' });
+      }
+    }
   }
 
   private validateHeaders(

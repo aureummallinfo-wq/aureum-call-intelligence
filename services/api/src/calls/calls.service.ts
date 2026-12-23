@@ -34,6 +34,8 @@ export interface CallIngestionAck {
   eventId: string;
   callId: string;
   status: 'accepted' | 'duplicate';
+  /** True only when this request supplied audio and storage verified/persisted it. */
+  recordingStored: boolean;
 }
 
 export interface IngestionResponse {
@@ -170,6 +172,7 @@ export class CallsService {
            WHERE tenant_id = $1 AND aggregate_id = $2 AND event_type = 'call.accepted'`,
           [context.tenantId, ack.callId],
         );
+        ack.recordingStored = true;
       }
     }
 
@@ -284,6 +287,7 @@ export class CallsService {
         eventId: event.eventId,
         callId: original.id,
         status: 'duplicate',
+        recordingStored: false,
       };
     }
 
@@ -313,13 +317,15 @@ export class CallsService {
           occurredAt: event.occurredAt,
           endedAt: event.endedAt ?? null,
           durationSeconds: event.durationSeconds,
-          hasRecording: event.hasRecording ?? false,
+          // The device declaration is not proof of stored audio. Set this
+          // only when the matching recording has actually been persisted.
+          hasRecording: false,
           recordingUrl: null,
         }),
       ],
     );
 
-    return { eventId: event.eventId, callId, status: 'accepted' };
+    return { eventId: event.eventId, callId, status: 'accepted', recordingStored: false };
   }
 }
 

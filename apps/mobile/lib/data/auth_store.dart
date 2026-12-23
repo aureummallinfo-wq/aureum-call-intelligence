@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Account session is deliberately memory-only. Device pairing credentials are
+/// separately managed by the native encrypted store after explicit consent.
 class AuthStore extends ChangeNotifier {
   String? _accessToken;
   String? _refreshToken;
@@ -8,6 +10,8 @@ class AuthStore extends ChangeNotifier {
   String? _email;
   String? _displayName;
   String? _tenantId;
+  String? _tenantSlug;
+  String? _tenantName;
   String? _role;
 
   String? get accessToken => _accessToken;
@@ -16,18 +20,34 @@ class AuthStore extends ChangeNotifier {
   String? get email => _email;
   String? get displayName => _displayName;
   String? get tenantId => _tenantId;
+  String? get tenantSlug => _tenantSlug;
+  String? get tenantName => _tenantName;
   String? get role => _role;
-  bool get isLoggedIn => _accessToken != null;
+  bool get isLoggedIn => [
+    _accessToken,
+    _refreshToken,
+    _userId,
+    _tenantId,
+    _tenantSlug,
+    _tenantName,
+  ].every((value) => value != null && value.isNotEmpty);
 
+  // Remove all old auth/session keys without reading their values.
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    _accessToken = prefs.getString('access_token');
-    _refreshToken = prefs.getString('refresh_token');
-    _userId = prefs.getString('user_id');
-    _email = prefs.getString('user_email');
-    _displayName = prefs.getString('display_name');
-    _tenantId = prefs.getString('tenant_id');
-    _role = prefs.getString('role');
+    for (final key in const [
+      'access_token',
+      'refresh_token',
+      'user_id',
+      'user_email',
+      'display_name',
+      'tenant_id',
+      'tenant_slug',
+      'tenant_name',
+      'role',
+    ]) {
+      await prefs.remove(key);
+    }
     notifyListeners();
   }
 
@@ -38,6 +58,8 @@ class AuthStore extends ChangeNotifier {
     required String email,
     required String displayName,
     required String tenantId,
+    required String tenantSlug,
+    required String tenantName,
     required String role,
   }) async {
     _accessToken = accessToken;
@@ -46,25 +68,18 @@ class AuthStore extends ChangeNotifier {
     _email = email;
     _displayName = displayName;
     _tenantId = tenantId;
+    _tenantSlug = tenantSlug;
+    _tenantName = tenantName;
     _role = role;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', accessToken);
-    await prefs.setString('refresh_token', refreshToken);
-    await prefs.setString('user_id', userId);
-    await prefs.setString('user_email', email);
-    await prefs.setString('display_name', displayName);
-    await prefs.setString('tenant_id', tenantId);
-    await prefs.setString('role', role);
     notifyListeners();
   }
 
-  Future<void> updateTokens({required String accessToken, required String refreshToken}) async {
+  Future<void> updateTokens({
+    required String accessToken,
+    required String refreshToken,
+  }) async {
     _accessToken = accessToken;
     _refreshToken = refreshToken;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('access_token', accessToken);
-    await prefs.setString('refresh_token', refreshToken);
     notifyListeners();
   }
 
@@ -75,15 +90,9 @@ class AuthStore extends ChangeNotifier {
     _email = null;
     _displayName = null;
     _tenantId = null;
+    _tenantSlug = null;
+    _tenantName = null;
     _role = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('access_token');
-    await prefs.remove('refresh_token');
-    await prefs.remove('user_id');
-    await prefs.remove('user_email');
-    await prefs.remove('display_name');
-    await prefs.remove('tenant_id');
-    await prefs.remove('role');
     notifyListeners();
   }
 }
