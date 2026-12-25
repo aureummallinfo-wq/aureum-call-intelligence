@@ -7,6 +7,7 @@ import {
   HttpCode,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
   PayloadTooLargeException,
   HttpException,
@@ -34,6 +35,16 @@ let activeUploads = 0;
 @Controller('calls')
 export class CallsController {
   constructor(private readonly calls: CallsService) {}
+
+  @Get('client-event/:eventId')
+  async byClientEvent(
+    @CurrentUser() user: AccessTokenPayload,
+    @Param('eventId', new ParseUUIDPipe({ version: '4' })) eventId: string,
+  ) {
+    const call = await this.calls.findByClientEvent(user, eventId);
+    if (!call) throw new NotFoundException({ code: 'CALL_NOT_FOUND', message: 'Call has not synced or is unavailable.' });
+    return call;
+  }
 
   @Get()
   async list(

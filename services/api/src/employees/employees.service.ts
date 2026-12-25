@@ -3,17 +3,19 @@ import { hash } from 'bcrypt';
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import { DatabaseService } from '../database/database.service';
+import type { PoolClient } from 'pg';
+import type { AccessTokenPayload } from '../auth/jwt.service';
+import { EMPLOYEE_REPORT_SCOPE } from '../security/call-access-scope';
 
 @Injectable()
 export class EmployeesService {
   constructor(private readonly database: DatabaseService) {}
 
-  async list(tenantId: string, teamId?: string, limit = 50, offset = 0) {
+  async list(user: AccessTokenPayload, teamId?: string, limit = 50, offset = 0) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
-      const whereClause = teamId
-        ? `where e.tenant_id = $1 and e.team_id = $2`
-        : `where e.tenant_id = $1`;
-      const whereParams = teamId ? [tenantId, teamId] : [tenantId];
+      const whereClause = `where e.tenant_id = $1 and ${EMPLOYEE_REPORT_SCOPE}` + (teamId ? ' and e.team_id = $5' : '');
+      const whereParams = [tenantId, user.sub, user.membershipId, user.role, ...(teamId ? [teamId] : [])];
 
       const countResult = await client.query<{ total: number }>(
         `select count(*)::int as total from employees e ${whereClause}`,
@@ -76,8 +78,18 @@ export class EmployeesService {
     });
   }
 
-  async findById(tenantId: string, employeeId: string) {
+  private async assertEmployeeAccess(client: PoolClient, user: AccessTokenPayload, employeeId: string) {
+    const allowed = await client.query(
+      `select e.id from employees e where e.tenant_id=$1 and e.id=$5 and ${EMPLOYEE_REPORT_SCOPE}`,
+      [user.tenantId, user.sub, user.membershipId, user.role, employeeId],
+    );
+    if (!allowed.rowCount) throw new NotFoundException({ code: 'EMPLOYEE_NOT_FOUND' });
+  }
+
+  async findById(user: AccessTokenPayload, employeeId: string) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
+      await this.assertEmployeeAccess(client, user, employeeId);
       const result = await client.query(
         `select e.*, u.email, u.display_name, m.role from employees e
          join users u on u.id = e.user_id
@@ -90,9 +102,11 @@ export class EmployeesService {
     });
   }
 
-  async getMetrics(tenantId: string, employeeId: string, date?: string) {
+  async getMetrics(user: AccessTokenPayload, employeeId: string, date?: string) {
+    const tenantId = user.tenantId;
     const targetDate = date ?? new Date().toISOString().slice(0, 10);
     return this.database.inTenantTransaction(tenantId, async (client) => {
+      await this.assertEmployeeAccess(client, user, employeeId);
       const result = await client.query(
         `select * from daily_agent_metrics
          where tenant_id = $1 and employee_id = $2 and metric_date = $3`,

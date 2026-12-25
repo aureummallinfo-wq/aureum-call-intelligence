@@ -16,7 +16,7 @@ object AudioSourceSelector {
     )
 
     fun select(context: Context): SelectedSource {
-        if (hasPrivilegedCapture(context)) {
+        if (hasPrivilegedCapture(context) && CertifiedRecordingDevices.isApproved()) {
             return SelectedSource(
                 audioSource = MediaRecorder.AudioSource.VOICE_CALL,
                 tier = Tier.ENTERPRISE,

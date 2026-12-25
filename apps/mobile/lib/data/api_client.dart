@@ -151,6 +151,12 @@ class ApiClient {
   Future<Map<String, dynamic>> getCallDetail(String callId) =>
       _get('/v1/calls/$callId');
 
+  Future<Map<String, dynamic>> resolveCall(String clientEventId) =>
+      _get('/v1/calls/client-event/${Uri.encodeComponent(clientEventId)}');
+
+  // Only use these headers with the API's own recording stream endpoint.
+  Map<String, String> get recordingHeaders => _headers(authStore.accessToken);
+
   // ── Recordings ──
 
   Future<Map<String, dynamic>> getRecordingInfo(String callEventId) =>

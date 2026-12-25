@@ -10,11 +10,12 @@ export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 
   @Get('analytics/summary')
+  @Roles('owner', 'admin')
   async summary(
     @CurrentUser() user: AccessTokenPayload,
     @Query('range') range?: string,
   ) {
-    return this.analytics.getSummary(user.tenantId, range || '7d');
+    return this.analytics.getSummary(user, range || '7d');
   }
 
   @Get('reports/dashboard')
@@ -26,7 +27,7 @@ export class AnalyticsController {
   ) {
     const from = dateFrom ?? new Date().toISOString().slice(0, 10);
     const to = dateTo ?? from;
-    return this.analytics.getDashboard(user.tenantId, from, to);
+    return this.analytics.getDashboard(user, from, to);
   }
 
   @Get('reports/team/:teamId')
@@ -39,7 +40,7 @@ export class AnalyticsController {
   ) {
     const from = dateFrom ?? new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
     const to = dateTo ?? new Date().toISOString().slice(0, 10);
-    return this.analytics.getTeamDrilldown(user.tenantId, teamId, from, to);
+    return this.analytics.getTeamDrilldown(user, teamId, from, to);
   }
 
   @Get('reports/employee/:employeeId')
@@ -52,7 +53,7 @@ export class AnalyticsController {
   ) {
     const from = dateFrom ?? new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
     const to = dateTo ?? new Date().toISOString().slice(0, 10);
-    return this.analytics.getEmployeeReport(user.tenantId, employeeId, from, to);
+    return this.analytics.getEmployeeReport(user, employeeId, from, to);
   }
 
   @Get('reports/calls')
@@ -64,9 +65,9 @@ export class AnalyticsController {
     @Query('result') result?: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    return this.analytics.getCallList(user.tenantId, {
-      limit: Math.min(Number.parseInt(limit ?? '50', 10) || 50, 200),
-      offset: Number.parseInt(offset ?? '0', 10) || 0,
+    return this.analytics.getCallList(user, {
+      limit: Math.max(1, Math.min(Number.parseInt(limit ?? '50', 10) || 50, 200)),
+      offset: Math.max(0, Number.parseInt(offset ?? '0', 10) || 0),
       direction,
       result,
       employeeId,

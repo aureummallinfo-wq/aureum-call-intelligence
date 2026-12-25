@@ -113,7 +113,13 @@ class MainActivity : FlutterActivity() {
             )
             return
         }
-        runCatching { CallLogReader.read(this).filter { it.startedAtMillis >= session.consentAt && SyncContract.isCallTypeSupported(it.type) }.map(CallMetadata::toChannelMap) }
+        runCatching {
+            CallLogReader.read(this).filter {
+                it.startedAtMillis >= session.consentAt && SyncContract.isCallTypeSupported(it.type)
+            }.map { call ->
+                call.toChannelMap() + ("clientEventId" to SyncContract.eventId(session.deviceId, call.idempotencyKey))
+            }
+        }
             .onSuccess(result::success)
             .onFailure { error ->
                 result.error("call_log_read_failed", error.message, null)

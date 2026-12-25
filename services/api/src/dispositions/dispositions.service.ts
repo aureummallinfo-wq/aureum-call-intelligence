@@ -1,21 +1,25 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service';
+import type { AccessTokenPayload } from '../auth/jwt.service';
+import { CALL_ACCESS_SCOPE } from '../security/call-access-scope';
 
 @Injectable()
 export class DispositionsService {
   constructor(private readonly database: DatabaseService) {}
 
   async setDisposition(
-    tenantId: string,
+    user: AccessTokenPayload,
     callEventId: string,
-    userId: string,
     data: { disposition: string; note?: string; followUpAt?: string },
   ) {
+    const tenantId = user.tenantId;
+    const userId = user.sub;
     return this.database.inTenantTransaction(tenantId, async (client) => {
       const callCheck = await client.query(
-        `select id from call_events where tenant_id = $1 and id = $2 for update`,
-        [tenantId, callEventId],
+        `select ce.id from call_events ce where ce.tenant_id = $1 and ce.id = $5
+         and ${CALL_ACCESS_SCOPE} for update of ce`,
+        [tenantId, user.sub, user.membershipId, user.role, callEventId],
       );
       if (callCheck.rowCount === 0) throw new NotFoundException({ code: 'CALL_NOT_FOUND' });
 
@@ -34,24 +38,27 @@ export class DispositionsService {
     });
   }
 
-  async getDisposition(tenantId: string, callEventId: string) {
+  async getDisposition(user: AccessTokenPayload, callEventId: string) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
       const result = await client.query(
         `select cd.*, u.display_name as set_by_name
          from call_dispositions cd
+         join call_events ce on ce.id = cd.call_event_id and ce.tenant_id = cd.tenant_id
          left join users u on u.id = cd.created_by
-         where cd.tenant_id = $1 and cd.call_event_id = $2`,
-        [tenantId, callEventId],
+         where cd.tenant_id = $1 and cd.call_event_id = $5 and ${CALL_ACCESS_SCOPE}`,
+        [tenantId, user.sub, user.membershipId, user.role, callEventId],
       );
       return result.rows[0] ?? null;
     });
   }
 
-  async listFollowUps(tenantId: string, options: { employeeId?: string; from?: string; to?: string }) {
+  async listFollowUps(user: AccessTokenPayload, options: { employeeId?: string; from?: string; to?: string }) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
-      const conditions = ['cd.tenant_id = $1', 'cd.follow_up_at is not null'];
-      const params: any[] = [tenantId];
-      let idx = 2;
+      const conditions = ['cd.tenant_id = $1', 'cd.follow_up_at is not null', CALL_ACCESS_SCOPE];
+      const params: any[] = [tenantId, user.sub, user.membershipId, user.role];
+      let idx = 5;
 
       if (options.employeeId) {
         conditions.push(`d.employee_id = $${idx++}`);

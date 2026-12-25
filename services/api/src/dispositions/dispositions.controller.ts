@@ -35,12 +35,12 @@ export class DispositionsController {
     @Param('callId') callId: string,
     @Body() body: SetDispositionDto,
   ) {
-    return this.dispositions.setDisposition(user.tenantId, callId, user.sub, body);
+    return this.dispositions.setDisposition(user, callId, body);
   }
 
   @Get(':callId/disposition')
   async get(@CurrentUser() user: AccessTokenPayload, @Param('callId') callId: string) {
-    return this.dispositions.getDisposition(user.tenantId, callId);
+    return this.dispositions.getDisposition(user, callId);
   }
 
   @Get('follow-ups')
@@ -50,6 +50,6 @@ export class DispositionsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.dispositions.listFollowUps(user.tenantId, { employeeId, from, to });
+    return this.dispositions.listFollowUps(user, { employeeId, from, to });
   }
 }

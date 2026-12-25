@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app.dart';
 import '../brand/brand_config.dart';
+import '../data/api_client.dart';
 import '../models/call_record.dart';
 import 'call_detail.dart';
 import 'device_health.dart';
@@ -30,7 +31,7 @@ class _MainShellState extends State<MainShell> {
         duration: const Duration(milliseconds: 300),
         switchInCurve: Curves.easeOutCubic,
         child: [
-          DashboardScreen(controller: c, key: const ValueKey('dash')),
+          DashboardScreen(controller: c, onViewCalls: () => setState(() => _index = 1), key: const ValueKey('dash')),
           CallsScreen(controller: c, key: const ValueKey('calls')),
           FollowUpsScreen(controller: c, key: const ValueKey('follow')),
           MoreScreen(controller: c, key: const ValueKey('more')),
@@ -58,8 +59,12 @@ class _MainShellState extends State<MainShell> {
 // ── Premium dashboard ──
 
 class DashboardScreen extends StatelessWidget {
-  const DashboardScreen({required this.controller, super.key});
+  const DashboardScreen({required this.controller, required this.onViewCalls, super.key});
   final AppController controller;
+  final VoidCallback onViewCalls;
+
+  static int _count(dynamic value, int fallback) =>
+      value is num ? value.toInt() : int.tryParse(value?.toString() ?? '') ?? fallback;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +75,7 @@ class DashboardScreen extends StatelessWidget {
     final totalCalls = summary?['total_calls'] as int? ?? calls.length;
     final connected = summary?['connected_calls'] as int? ?? calls.where((c) => c.durationSeconds > 0).length;
     final missed = summary?['missed_calls'] as int? ?? calls.where((c) => c.direction == CallDirection.missed).length;
-    final talkSecs = summary?['total_duration_seconds'] as int? ?? calls.fold<int>(0, (s, c) => s + c.durationSeconds);
+    final talkSecs = _count(summary?['total_duration_seconds'], calls.fold<int>(0, (s, c) => s + c.durationSeconds));
     final connectRate = totalCalls > 0 ? (connected / totalCalls * 100).round() : 0;
 
     return Scaffold(
@@ -101,7 +106,7 @@ class DashboardScreen extends StatelessWidget {
                           Text(controller.employeeName, style: const TextStyle(color: AureumBrand.textSecondary, fontSize: 13)),
                         ],
                       )),
-                      const _NotificationBell(hasNew: true),
+                      const _NotificationBell(),
                     ]),
                   ),
                 ),
@@ -160,7 +165,7 @@ class DashboardScreen extends StatelessWidget {
               ),
               if (dashboard?['agentPerformance'] case final List agents when agents.isNotEmpty) ...[
                 const SizedBox(height: 24),
-                const SectionHeader(title: 'Team leaderboard', action: 'View all'),
+                const SectionHeader(title: 'Team leaderboard'),
                 ...agents.take(5).indexed.map((e) {
                   final (i, agent) = e;
                   final a = agent as Map<String, dynamic>;
@@ -182,18 +187,18 @@ class DashboardScreen extends StatelessWidget {
                           Text(a['display_name'] as String? ?? 'Agent', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                           Text('${a['total_calls'] ?? 0} calls • ${a['connected_calls'] ?? 0} connected', style: const TextStyle(color: AureumBrand.textSecondary, fontSize: 11)),
                         ])),
-                        Text('${((a['total_duration_seconds'] as int? ?? 0) ~/ 60)}m', style: const TextStyle(color: AureumBrand.gold, fontWeight: FontWeight.w800, fontSize: 14)),
+                        Text('${_count(a['total_duration_seconds'], 0) ~/ 60}m', style: const TextStyle(color: AureumBrand.gold, fontWeight: FontWeight.w800, fontSize: 14)),
                       ]),
                     ),
                   );
                 }),
               ],
               const SizedBox(height: 24),
-              SectionHeader(title: 'Recent calls', action: 'View all', onAction: () {}),
+              SectionHeader(title: 'Recent calls', action: 'View all', onAction: onViewCalls),
               if (calls.isEmpty)
                 const EmptyState(icon: Icons.call_outlined, title: 'No calls yet', message: 'Business calls will appear here once tracking starts.')
               else
-                ...calls.take(4).map((call) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: call))),
+                ...calls.take(4).map((call) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: call, api: controller.api))),
             ]),
           ),
         ]),
@@ -235,22 +240,19 @@ class _PremiumMetricCard extends StatelessWidget {
 }
 
 class _NotificationBell extends StatelessWidget {
-  const _NotificationBell({this.hasNew = false});
-  final bool hasNew;
+  const _NotificationBell();
 
   @override
   Widget build(BuildContext context) => IconButton(
     onPressed: () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No new alerts.'))),
-    icon: Stack(children: [
-      const Icon(Icons.notifications_none_rounded, size: 24),
-      if (hasNew) Positioned(right: 0, top: 0, child: Container(width: 8, height: 8, decoration: const BoxDecoration(shape: BoxShape.circle, color: AureumBrand.danger))),
-    ]),
+    icon: const Icon(Icons.notifications_none_rounded, size: 24),
   );
 }
 
 class _PremiumCallCard extends StatelessWidget {
-  const _PremiumCallCard({required this.call});
+  const _PremiumCallCard({required this.call, required this.api});
   final CallRecord call;
+  final ApiClient api;
 
   @override
   Widget build(BuildContext context) {
@@ -261,7 +263,7 @@ class _PremiumCallCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         onTap: () => Navigator.of(context).push(
           PageRouteBuilder(
-            pageBuilder: (_, __, ___) => CallDetailScreen(call: call),
+              pageBuilder: (_, __, ___) => CallDetailScreen(call: call, apiClient: api),
             transitionsBuilder: (_, a, __, child) => SlideTransition(
               position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
               child: child,
@@ -288,7 +290,7 @@ class _PremiumCallCard extends StatelessWidget {
               Wrap(spacing: 6, runSpacing: 4, children: [
                 StatusPill(label: rec.label, color: rec.color, icon: rec.icon),
                 StatusPill(
-                  label: call.syncState == SyncState.synced ? 'Synced' : 'Syncing',
+                  label: call.syncState == SyncState.synced ? 'Synced' : 'On device',
                   color: call.syncState == SyncState.synced ? AureumBrand.success : AureumBrand.info,
                   icon: call.syncState == SyncState.synced ? Icons.cloud_done_outlined : Icons.sync_rounded,
                 ),
@@ -354,7 +356,7 @@ class _CallsScreenState extends State<CallsScreen> {
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
                   itemCount: filtered.length,
-                  itemBuilder: (_, i) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: filtered[i])),
+                  itemBuilder: (_, i) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: filtered[i], api: widget.controller.api)),
                 ),
         ),
       ]),
@@ -415,6 +417,8 @@ class _FollowUpsScreenState extends State<FollowUpsScreen> {
           const SizedBox(height: 16),
           if (loading)
             const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()))
+          else if (followUps == null)
+            Center(child: OutlinedButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Could not load follow-ups. Retry')))
           else if (hasApi)
             ...followUps!.map((fu) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -431,7 +435,7 @@ class _FollowUpsScreenState extends State<FollowUpsScreen> {
           else if (localItems.isEmpty)
             const EmptyState(icon: Icons.task_alt_rounded, title: 'All caught up', message: 'Follow-ups will appear here after calls.')
           else
-            ...localItems.map((call) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: call))),
+            ...localItems.map((call) => Padding(padding: const EdgeInsets.only(bottom: 8), child: _PremiumCallCard(call: call, api: widget.controller.api))),
         ]),
       ),
     );

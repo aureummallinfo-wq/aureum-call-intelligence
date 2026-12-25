@@ -3,7 +3,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { CurrentUser } from '../auth/auth.guard';
 import type { AccessTokenPayload } from '../auth/jwt.service';
-import { CALL_ACCESS_SCOPE } from '../security/call-access-scope';
+import { CALL_ACCESS_SCOPE, EMPLOYEE_REPORT_SCOPE } from '../security/call-access-scope';
 
 @Controller('search')
 export class SearchController {
@@ -54,9 +54,10 @@ export class SearchController {
         `SELECT e.id, u.display_name AS "displayName", u.email, m.role
          FROM employees e JOIN users u ON u.id = e.user_id
          JOIN memberships m ON m.user_id = e.user_id AND m.tenant_id = e.tenant_id
-         WHERE e.tenant_id = $1 AND (u.display_name ILIKE $2 OR u.email ILIKE $2)
-         ORDER BY u.display_name LIMIT $3`,
-        [tenantId, `%${term}%`, safeLimit],
+         WHERE e.tenant_id = $1 AND ${EMPLOYEE_REPORT_SCOPE}
+           AND (u.display_name ILIKE $5 OR u.email ILIKE $5)
+         ORDER BY u.display_name LIMIT $6`,
+        [tenantId, user.sub, user.membershipId, user.role, `%${term}%`, safeLimit],
       );
       results.employees = empResult.rows;
     }

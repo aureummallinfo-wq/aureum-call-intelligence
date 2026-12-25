@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { DatabaseService } from '../database/database.service';
+import type { AccessTokenPayload } from '../auth/jwt.service';
+import { CALL_ACCESS_SCOPE, EMPLOYEE_REPORT_SCOPE } from '../security/call-access-scope';
 
 @Injectable()
 export class AnalyticsService {
@@ -57,7 +59,9 @@ export class AnalyticsService {
     });
   }
 
-  async getDashboard(tenantId: string, dateFrom: string, dateTo: string) {
+  async getDashboard(user: AccessTokenPayload, dateFrom: string, dateTo: string) {
+    const tenantId = user.tenantId;
+    const params = [tenantId, user.sub, user.membershipId, user.role, dateFrom, dateTo];
     return this.database.inTenantTransaction(tenantId, async (client) => {
       const summary = await client.query(
         `select
@@ -70,9 +74,10 @@ export class AnalyticsService {
            coalesce(sum(unique_customers), 0)::int as unique_customers,
            coalesce(sum(total_duration_seconds), 0)::bigint as total_duration_seconds,
            count(distinct employee_id)::int as active_agents
-         from daily_agent_metrics
-         where tenant_id = $1 and metric_date between $2 and $3`,
-        [tenantId, dateFrom, dateTo],
+         from daily_agent_metrics dam
+         join employees e on e.id=dam.employee_id and e.tenant_id=dam.tenant_id
+         where dam.tenant_id = $1 and metric_date between $5 and $6 and ${EMPLOYEE_REPORT_SCOPE}`,
+        params,
       );
 
       const byAgent = await client.query(
@@ -85,17 +90,18 @@ export class AnalyticsService {
          from daily_agent_metrics dam
          join employees e on e.id = dam.employee_id and e.tenant_id = dam.tenant_id
          join users u on u.id = e.user_id
-         where dam.tenant_id = $1 and dam.metric_date between $2 and $3
+         where dam.tenant_id = $1 and dam.metric_date between $5 and $6 and ${EMPLOYEE_REPORT_SCOPE}
          group by dam.employee_id, u.display_name
          order by sum(dam.total_calls) desc`,
-        [tenantId, dateFrom, dateTo],
+        params,
       );
 
       const deviceHealth = await client.query(
-        `select status, count(*)::int as count from devices
-         where tenant_id = $1 and status not in ('pending', 'revoked', 'replaced')
-         group by status`,
-        [tenantId],
+        `select d.status, count(*)::int as count from devices d
+         join employees e on e.id=d.employee_id and e.tenant_id=d.tenant_id
+         where d.tenant_id = $1 and d.status not in ('pending', 'revoked', 'replaced')
+           and ${EMPLOYEE_REPORT_SCOPE} group by d.status`,
+        params.slice(0, 4),
       );
 
       return {
@@ -106,7 +112,15 @@ export class AnalyticsService {
     });
   }
 
-  async getSummary(tenantId: string, range: string) {
+  async getSummary(user: AccessTokenPayload, range: string) {
+    const tenantId = user.tenantId;
+    const membership = await this.database.tenantQuery(tenantId,
+      `select m.id from memberships m join users u on u.id=m.user_id and u.status='active'
+       join tenants t on t.id=m.tenant_id and t.status in ('setup','trial','active','past_due')
+       where m.tenant_id=$1 and m.user_id=$2 and m.id=$3 and m.role=$4
+         and m.role in ('owner','admin') and m.status='active'`,
+      [tenantId, user.sub, user.membershipId, user.role]);
+    if (!membership.rowCount) throw new ForbiddenException();
     const days = range === '1d' ? 1 : range === '30d' ? 30 : range === '90d' ? 90 : 7;
     const result = await this.database.tenantQuery(tenantId,
       `SELECT
@@ -166,8 +180,17 @@ export class AnalyticsService {
     };
   }
 
-  async getTeamDrilldown(tenantId: string, teamId: string, dateFrom: string, dateTo: string) {
+  async getTeamDrilldown(user: AccessTokenPayload, teamId: string, dateFrom: string, dateTo: string) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
+      const allowed = await client.query(
+        `select t.id from teams t join memberships m on m.tenant_id=t.tenant_id
+         join users u on u.id=m.user_id and u.status='active'
+         where t.tenant_id=$1 and m.user_id=$2 and m.id=$3 and m.role=$4 and m.status='active'
+           and t.id=$5 and (m.role in ('owner','admin') or (m.role='manager' and t.manager_user_id=m.user_id))`,
+        [tenantId, user.sub, user.membershipId, user.role, teamId],
+      );
+      if (!allowed.rowCount) throw new NotFoundException();
       const teamInfo = await client.query(
         `select t.id, t.name, count(tm.id)::int as member_count
          from teams t
@@ -236,17 +259,18 @@ export class AnalyticsService {
     });
   }
 
-  async getEmployeeReport(tenantId: string, employeeId: string, dateFrom: string, dateTo: string) {
+  async getEmployeeReport(user: AccessTokenPayload, employeeId: string, dateFrom: string, dateTo: string) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
       const empInfo = await client.query(
         `select e.id, u.display_name, u.email, m.role
          from employees e
          join users u on u.id = e.user_id
          join memberships m on m.user_id = e.user_id and m.tenant_id = e.tenant_id
-         where e.tenant_id = $1 and e.id = $2`,
-        [tenantId, employeeId],
+         where e.tenant_id = $1 and e.id = $5 and ${EMPLOYEE_REPORT_SCOPE}`,
+        [tenantId, user.sub, user.membershipId, user.role, employeeId],
       );
-      if (empInfo.rowCount === 0) return null;
+      if (empInfo.rowCount === 0) throw new NotFoundException();
 
       const dailyMetrics = await client.query(
         `select metric_date::text as date,
@@ -299,13 +323,14 @@ export class AnalyticsService {
   }
 
   async getCallList(
-    tenantId: string,
+    user: AccessTokenPayload,
     options: { limit: number; offset: number; direction?: string; result?: string; employeeId?: string },
   ) {
+    const tenantId = user.tenantId;
     return this.database.inTenantTransaction(tenantId, async (client) => {
-      const conditions = ['ce.tenant_id = $1'];
-      const params: any[] = [tenantId];
-      let idx = 2;
+      const conditions = ['ce.tenant_id = $1', CALL_ACCESS_SCOPE];
+      const params: any[] = [tenantId, user.sub, user.membershipId, user.role];
+      let idx = 5;
 
       if (options.direction) {
         conditions.push(`ce.direction = $${idx++}`);

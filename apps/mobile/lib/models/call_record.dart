@@ -23,11 +23,13 @@ class CallRecord {
     required this.simLabel,
     required this.recordingState,
     required this.syncState,
+    this.clientEventId,
     this.disposition,
     this.note,
   });
 
   final String id;
+  final String? clientEventId;
   final String customerName;
   final String phoneNumber;
   final DateTime startedAt;
@@ -56,6 +58,7 @@ class CallRecord {
     final number = map['number']?.toString() ?? 'Unknown';
     return CallRecord(
       id: map['id']?.toString() ?? '${map['date']}-$number',
+      clientEventId: map['clientEventId']?.toString(),
       customerName: map['name']?.toString().trim().isNotEmpty == true
           ? map['name'].toString()
           : 'Unmatched contact',

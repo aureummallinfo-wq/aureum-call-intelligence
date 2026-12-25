@@ -43,7 +43,7 @@ export class EmployeesController {
     @Query('offset') offset?: string,
   ) {
     return this.employees.list(
-      user.tenantId,
+      user,
       teamId,
       Math.min(Number(limit) || 50, 200),
       Number(offset) || 0,
@@ -55,7 +55,7 @@ export class EmployeesController {
     @CurrentUser() user: AccessTokenPayload,
     @Param('id') id: string,
   ) {
-    return this.employees.findById(user.tenantId, id);
+    return this.employees.findById(user, id);
   }
 
   @Get(':id/metrics')
@@ -64,6 +64,6 @@ export class EmployeesController {
     @Param('id') id: string,
     @Query('date') date?: string,
   ) {
-    return this.employees.getMetrics(user.tenantId, id, date);
+    return this.employees.getMetrics(user, id, date);
   }
 }

@@ -100,6 +100,14 @@ export class CallsService {
     return result.rows;
   }
 
+  async findByClientEvent(user: AccessTokenPayload, eventId: string) {
+    const result = await this.database.tenantQuery(user.tenantId,
+      `SELECT ce.id FROM call_events ce WHERE ce.tenant_id=$1 AND ${CALL_ACCESS_SCOPE}
+       AND ce.client_event_id=$5`,
+      [user.tenantId, user.sub, user.membershipId, user.role, eventId]);
+    return result.rows[0] ?? null;
+  }
+
   async findById(user: AccessTokenPayload, callId: string) {
     const tenantId = user.tenantId;
     const result = await this.database.tenantQuery(tenantId,

@@ -335,6 +335,25 @@ describe('Transcription durable queue, usage, revisions and tenant isolation',()
     await enroll().set(auth(agent.user)).send(enrollmentPayload).expect(401);
     agent.user.deviceId=device.body.deviceId;agent.user.deviceToken=device.body.deviceToken;
     const agentCall=await call(agent.user,181);
+      const apiGet=(user:TenantFixture,path:string)=>request(app.getHttpServer()).get('/v1'+path).set(auth(user));
+      const apiPost=(user:TenantFixture,path:string)=>request(app.getHttpServer()).post('/v1'+path).set(auth(user));
+      const eventRow=await db.tenantQuery(a.id,'SELECT client_event_id FROM call_events WHERE id=$1',[agentCall]);
+      const clientEventId=eventRow.rows[0].client_event_id;
+      expect((await apiGet(agent.user,'/calls/client-event/'+clientEventId).expect(200)).body.id).toBe(agentCall);
+      await apiGet(manager.user,'/calls/client-event/'+clientEventId).expect(404);
+      await apiGet(agent.user,'/employees/'+manager.employeeId).expect(404);
+      await apiGet(manager.user,'/employees/'+agent.employeeId).expect(404);
+      const agentReport=await apiGet(agent.user,'/reports/calls').expect(200);
+      expect(agentReport.body.calls.map((c:any)=>c.id)).toEqual([agentCall]);
+      await apiPost(agent.user,'/calls/'+agentCall+'/disposition')
+        .send({disposition:'follow_up',note:'Synthetic QA',followUpAt:'2030-01-01T10:00:00Z'}).expect(201);
+      await apiPost(agent.user,'/calls/'+completed.callId+'/disposition')
+        .send({disposition:'interested'}).expect(404);
+      const followUps=await apiGet(agent.user,'/calls/follow-ups').expect(200);
+      expect(followUps.body.map((c:any)=>c.call_event_id)).toContain(agentCall);
+      await apiGet(agent.user,'/calls/'+completed.callId+'/disposition').expect(200)
+        .then(response=>expect(response.body).toEqual({}));
+      await apiGet(agent.user,'/analytics/summary').expect(403);
     expect((await post(agent.user,'/query',{}).expect(201)).body.data.map((j:any)=>j.callId)).toEqual([agentCall]);
     await get(agent.user,'/call/'+agentCall).expect(200);
     await get(agent.user,'/call/'+completed.callId).expect(404);

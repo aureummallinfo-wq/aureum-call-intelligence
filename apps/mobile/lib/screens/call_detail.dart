@@ -26,22 +26,50 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
   bool saving = false;
   AudioPlayer? _player;
   bool _loadingRecording = false;
+  String? _serverCallId;
+  bool _recordingAvailable = false;
+
+  static const _outcomes = <String, String>{
+    'Interested': 'interested',
+    'Not interested': 'not_interested',
+    'Callback': 'callback',
+    'No answer': 'no_answer',
+    'Wrong number': 'wrong_number',
+    'Do not call': 'do_not_call',
+    'Sale closed': 'sale_closed',
+    'Follow-up required': 'follow_up',
+  };
 
   @override
   void initState() {
     super.initState();
-    if (widget.call.recordingState == RecordingState.available && widget.apiClient != null) {
-      _initPlayer();
+    if (widget.apiClient != null && widget.call.clientEventId != null) _resolveCall();
+  }
+
+  Future<void> _resolveCall() async {
+    try {
+      final api = widget.apiClient!;
+      final resolved = await api.resolveCall(widget.call.clientEventId!);
+      final data = await api.getCallDetail(resolved['id'] as String);
+      if (!mounted) return;
+      setState(() {
+        _serverCallId = data['id'] as String?;
+        _recordingAvailable = data['recordingId'] is String;
+      });
+      if (_recordingAvailable && _serverCallId != null) await _initPlayer(data['recordingId'] as String);
+    } catch (_) {
+      // An unsynchronized call can be resolved again when saving.
     }
   }
 
-  Future<void> _initPlayer() async {
+  Future<void> _initPlayer(String recordingId) async {
+    if (!mounted) return;
     setState(() => _loadingRecording = true);
     try {
-      final info = await widget.apiClient!.getRecordingInfo(widget.call.id);
-      if (info['hasRecording'] == true && info['recordingUrl'] != null) {
-        _player = AudioPlayer();
-        final duration = await _player!.setUrl(info['recordingUrl'] as String);
+      final api = widget.apiClient!;
+      if (api.authStore.accessToken != null) {
+        _player = AudioPlayer(useProxyForRequestHeaders: false);
+        final duration = await _player!.setUrl(api.getRecordingStreamUrl(recordingId), headers: api.recordingHeaders);
         if (duration != null) _totalDuration = duration;
 
         _player!.positionStream.listen((pos) {
@@ -63,7 +91,12 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
           }
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      await _player?.dispose();
+      _player = null;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Recording playback could not be loaded.')));
+    }
     if (mounted) setState(() => _loadingRecording = false);
   }
 
@@ -102,30 +135,35 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
     }
   }
 
-  void _save() {
+  Future<void> _save() async {
     setState(() => saving = true);
-    Future.delayed(const Duration(milliseconds: 400), () {
+    try {
+      final api = widget.apiClient;
+      final eventId = widget.call.clientEventId;
+      if (api == null || eventId == null) throw StateError('Call is unavailable.');
+      final id = _serverCallId ?? (await api.resolveCall(eventId))['id'] as String;
+      await api.setDisposition(id, disposition: _outcomes[disposition]!,
+        note: note.text.trim().isEmpty ? null : note.text.trim(),
+        followUpAt: followUpDate?.toUtc().toIso8601String());
       if (mounted) {
-        setState(() => saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Row(children: [
-            Icon(Icons.check_circle_rounded, color: AureumBrand.success, size: 18),
-            SizedBox(width: 8),
-            Text('Outcome saved to offline queue'),
-          ])),
-        );
+        _serverCallId = id;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Outcome saved.')));
       }
-    });
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save. Check sync and connection, then retry.')));
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final call = widget.call;
-    final rec = recordingAppearance(call.recordingState);
+    final rec = recordingAppearance(_recordingAvailable ? RecordingState.available : call.recordingState);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Call details'),
-        actions: [IconButton(tooltip: 'More', onPressed: () {}, icon: const Icon(Icons.more_vert_rounded))],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 110),
@@ -173,7 +211,7 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
               _Fact(label: 'Call ID', value: call.id),
               _Fact(label: 'Started', value: formatClock(call.startedAt)),
               _Fact(label: 'Duration', value: call.durationLabel),
-              _Fact(label: 'CRM match', value: call.customerName == 'Unmatched contact' ? 'Not matched' : 'Matched lead'),
+              _Fact(label: 'Device contact', value: call.customerName),
             ]),
           ),
           const SizedBox(height: 12),
@@ -187,7 +225,7 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
                 StatusPill(label: rec.label, color: rec.color, icon: rec.icon),
               ]),
               const SizedBox(height: 14),
-              if (call.recordingState == RecordingState.available) ...[
+              if (_recordingAvailable) ...[
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -260,6 +298,7 @@ class _CallDetailScreenState extends State<CallDetailScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: note,
+                maxLength: 1000,
                 minLines: 3,
                 maxLines: 5,
                 decoration: const InputDecoration(
